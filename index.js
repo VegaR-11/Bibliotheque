@@ -99,6 +99,7 @@ async function mount(styles) {
   }
   function cleanup() {
     disposed = true;
+    clearPainting();
     endPreviewUI();
     restorePicker();
     cancelPosition();
@@ -265,6 +266,7 @@ async function mount(styles) {
     btn(top, '‹ 书架', quick);
     add(top, 'span', 'folioCount', (x.series.author ? x.series.author + '　·　' : '') + vs.length + ' 册');
     btn(top, '管理丛书', () => editSeries(x));
+    btn(top, '共用背景', () => editBackground({ key: bookKey(x), name: x.name, x }, () => openSeries(x)));
     const line = add(main, 'div', 'continue');
     btn(line, '‹', () => turn(x, (idx + vs.length - 1) % vs.length)).setAttribute('aria-label', '上一册');
     btn(line, (current ? '在读　' : '继续　') + x.theme.name, () => turn(x, idx), 'resume');
@@ -301,8 +303,11 @@ async function mount(styles) {
         for (const b of filters.children) b.setAttribute('aria-pressed', String(b.dataset.group === group));
       vs.forEach((t, i) => {
         if (group && category(t) !== group) return;
-        if (find && !t.name.toLowerCase().includes(find.value.trim().toLowerCase())) return;
-        const b = btn(list, '', () => turn(x, i), 'chapter');
+        const alias = cardOf('v:' + x.id + ':' + t.name).alias;
+        if (find && ![t.name, alias].some((v) => v?.toLowerCase().includes(find.value.trim().toLowerCase())))
+          return;
+        const holder = add(list, 'div', 'withTicket');
+        const b = btn(holder, '', () => turn(x, i), 'chapter');
         b.setAttribute('aria-label', t.name);
         b.setAttribute('aria-pressed', String(current && i === idx));
         const sw = add(b, 'span', 'sample');
@@ -316,8 +321,14 @@ async function mount(styles) {
           !/(毛玻璃|海绿|星轨|青灰)/.test(t.name)
         )
           sw.style.color = t.main_text_color;
-        add(b, 'span', 'chapterTitle', t.name.startsWith(x.name + '·') ? t.name.slice(x.name.length + 1) : t.name);
+        add(
+          b,
+          'span',
+          'chapterTitle',
+          alias || (t.name.startsWith(x.name + '·') ? t.name.slice(x.name.length + 1) : t.name),
+        );
         add(b, 'span', 'chapterState', i === idx ? (current ? '在读' : '上次') : '›');
+        leafBtn(holder, 'v:' + x.id + ':' + t.name, () => openSeries(get(x.id)));
       });
       if (!list.childElementCount) para('没有匹配的册名。', list);
     }
@@ -438,12 +449,17 @@ async function mount(styles) {
             await commit(
               {
                 ...state,
+                desk: removeCards(old),
                 items: state.items.filter((y) => y.id !== old.id),
                 selected: off ? null : state.selected,
                 trusted: state.trusted.filter((i) => i !== old.id),
               },
               off,
             );
+            if (off) {
+              switched(nativeKey());
+              await restoreNativeScript();
+            }
             home('已删除 ' + old.name);
           },
           'danger',
@@ -500,7 +516,8 @@ async function mount(styles) {
             parsed = raw.trim().startsWith('{') ? parse(raw) : null;
           const value = parsed || { ...t, [key]: raw };
           value.name = (input.value.trim() || value.name || '').trim();
-          if (!value.name || typeof value[key] !== 'string' || !value[key].trim()) err('请填写名称及有效内容。');
+          if (!value.name || typeof value[key] !== 'string' || !value[key].trim())
+            err('请填写名称及有效内容。');
           if (script) draft.script = value;
           else if (i < 0) list.push(value);
           else list[i] = value;
@@ -548,9 +565,12 @@ async function mount(styles) {
                 .slice(0, 3)
                 .map((c) => Number(c).toString(16).padStart(2, '0'))
                 .join('');
-            skin.palette = [t.blur_tint_color, t.main_text_color, t.quote_text_color, t.italics_text_color].map(
-              hex,
-            );
+            skin.palette = [
+              t.blur_tint_color,
+              t.main_text_color,
+              t.quote_text_color,
+              t.italics_text_color,
+            ].map(hex);
           }
         }
         return skin;
@@ -906,7 +926,13 @@ async function mount(styles) {
     if (!s?.volumeIndex || !Array.isArray(s.items)) return s;
     s.items = s.items.map((x) => {
       const idx = s.volumeIndex[x.id];
-      if (!x.series || !Number.isInteger(idx) || idx < 0 || idx > x.series.others.length || idx === x.series.index)
+      if (
+        !x.series ||
+        !Number.isInteger(idx) ||
+        idx < 0 ||
+        idx > x.series.others.length ||
+        idx === x.series.index
+      )
         return x;
       return bindVolumes(x, volumes(x), idx, x.series.author);
     });
@@ -934,7 +960,9 @@ async function mount(styles) {
           if (!q.result || state.art !== nav.art) store.put(nav.art, 'art');
           delete nav.art;
         }
-        nav.volumeIndex = Object.fromEntries(items.filter((x) => x.series).map((x) => [x.id, x.series.index]));
+        nav.volumeIndex = Object.fromEntries(
+          items.filter((x) => x.series).map((x) => [x.id, x.series.index]),
+        );
         store.put(nav, 'nav');
         if (!q.result || (items !== state.items && !pageTurns.has(items))) store.put(items, 'library');
       };
@@ -987,7 +1015,9 @@ async function mount(styles) {
       const list = add(body, 'div', 'nativeList');
       const draw = () => {
         list.replaceChildren();
-        for (const s of options.filter((s) => s.name.toLowerCase().includes(input.value.trim().toLowerCase()))) {
+        for (const s of options.filter((s) =>
+          s.name.toLowerCase().includes(input.value.trim().toLowerCase()),
+        )) {
           const b = btn(list, (s.folder ? s.folder + ' · ' : '') + s.name, () => {
             const { running, folder, ...script } = s;
             sheet.close();
@@ -1005,7 +1035,8 @@ async function mount(styles) {
     b.title = '读取酒馆助手 · 全局脚本库';
   }
   async function checkLaunch(s) {
-    if (!s?.content?.trim() || legacy(s) || s.content.includes('__bindingShelf01')) err('请选择有效的美化脚本。');
+    if (!s?.content?.trim() || legacy(s) || s.content.includes('__bindingShelf01'))
+      err('请选择有效的美化脚本。');
     if (/^\s*(import\s*['"{*]|export\s+)/m.test(s.content)) err('暂不支持模块导入，请使用独立 JS。');
     if (
       !helper() &&
@@ -1025,11 +1056,21 @@ async function mount(styles) {
     frame.setAttribute('aria-hidden', 'true');
     d.body.append(frame);
     const child = frame.contentWindow;
+    // Some browsers also dispatch pagehide when removing an iframe.
+    let closed = false;
+    child.addEventListener(
+      'pagehide',
+      (e) => {
+        if (closed) e.stopImmediatePropagation();
+        closed = true;
+      },
+      true,
+    );
     a.child = child;
     a.source = x.script.content;
     const th = helper(),
       api = { ...th };
-    const id = 'bibliotheque-' + x.id;
+    const id = 'bibliotheque-' + (x.scriptOwner || x.id);
     const off = th?._bind?._eventClearAll?.bind(child);
     a.undo.push(() => {
       try {
@@ -1084,7 +1125,8 @@ async function mount(styles) {
     const code = child.document.createElement('script');
     code.textContent = '"use strict";\n' + runSource(x, child) + '\n;window.__bindingLoaded=true;';
     child.document.body.append(code);
-    if (problem || !child.__bindingLoaded) throw problem || Error('脚本没有启动。仅支持可独立运行的普通 JS。');
+    if (problem || !child.__bindingLoaded)
+      throw problem || Error('脚本没有启动。仅支持可独立运行的普通 JS。');
     await Promise.resolve();
   }
   function showButtons(parent) {
@@ -1103,16 +1145,17 @@ async function mount(styles) {
     return 'n:' + (hostSettings().theme || hostSelect()?.value || '');
   }
   function binding(k, ds = desk()) {
-    return ds.groups.find((g) => g.script && g.members.includes(k));
+    const c = cardOf(k, ds);
+    return c.script || c.muted ? c : shared(k, 'script', ds);
   }
   async function launchNative(k, ask = false) {
     stopNativeScript();
     const group = binding(k);
-    if (!group || group.muted) return;
+    if (!group?.script || group.muted) return;
     if (!group.allowed) {
       if (!ask || !w.confirm('启用「' + group.script.name + '」？脚本能访问酒馆页面和对话。仅同意可信代码。'))
         return;
-      await saveDesk({ groups: desk().groups.map((g) => (g === group ? { ...g, allowed: true } : g)) });
+      await saveDesk({}, trustedDesk(k, group));
     }
     await checkLaunch(group.script);
     if (active || k !== nativeKey() || disposed || trial) return;
@@ -1155,6 +1198,7 @@ async function mount(styles) {
       }
       await saveDesk({}, withRecent(k));
       dialog.close();
+      switched(k);
       await launchNative(k, true);
     } finally {
       switching = false;
@@ -1169,6 +1213,7 @@ async function mount(styles) {
       if (disposed || switching || trial || seq !== nativeGeneration) return;
       await exiting;
       if (!active) {
+        switched(nativeKey());
         await restoreNativeScript();
         if (!busy) await guard(() => saveDesk({}, withRecent(nativeKey())));
       }
@@ -1178,7 +1223,8 @@ async function mount(styles) {
   // A copied script owns its local variables. Never mutate a disabled original in Helper.
   function bindLocalVariables(api, th, id, script, a) {
     const key = 'bibliotheque.vars.' + JSON.stringify([libraryAccount, id]);
-    const read = () => JSON.parse(w.localStorage.getItem(key) || 'null') ?? structuredClone(script.data || {});
+    const read = () =>
+      JSON.parse(w.localStorage.getItem(key) || 'null') ?? structuredClone(script.data || {});
     const write = (v) => {
       if (a.detached) throw Error('脚本已退出');
       if (!v || typeof v !== 'object' || Array.isArray(v)) throw Error('脚本变量需要对象。');
@@ -1202,7 +1248,8 @@ async function mount(styles) {
     const merge = (a, b) => w._.mergeWith(a, b, (old, n) => (Array.isArray(n) ? n : undefined));
     api.insertOrAssignVariables = (v, o) =>
       local(o) ? write(merge(read(), v)) : th.insertOrAssignVariables(v, o);
-    api.insertVariables = (v, o) => (local(o) ? write(merge(merge({}, v), read())) : th.insertVariables(v, o));
+    api.insertVariables = (v, o) =>
+      local(o) ? write(merge(merge({}, v), read())) : th.insertVariables(v, o);
     api.deleteVariable = (path, o) => {
       if (!local(o)) return th.deleteVariable(path, o);
       const v = read();
@@ -1348,7 +1395,9 @@ async function mount(styles) {
     }))
       if (typeof t[k] === 'boolean') cls(s.replace('!', ''), s.startsWith('!') ? !t[k] : t[k]);
     if (t.avatar_style != null)
-      ['big-avatars', 'square-avatars', 'rounded-avatars'].forEach((s, i) => cls(s, +t.avatar_style === i + 1));
+      ['big-avatars', 'square-avatars', 'rounded-avatars'].forEach((s, i) =>
+        cls(s, +t.avatar_style === i + 1),
+      );
     if (t.chat_display != null) {
       cls('bubblechat', +t.chat_display === 1);
       cls('documentstyle', +t.chat_display === 2);
@@ -1356,12 +1405,19 @@ async function mount(styles) {
     if (typeof t.compact_input_area === 'boolean')
       cls('compact', t.compact_input_area, d.querySelector('#send_form'));
   }
-  async function run(x, onlyCSS) {
+  async function run(x, onlyCSS, ds = desk(), trusted = state.trusted) {
+    const extra = extraScript(x, ds);
+    if (extra) {
+      onlyCSS = !!extra.muted || !extra.allowed || !extra.script;
+      x = { ...x, script: extra.script, scriptOwner: extra.id };
+    }
+    if (!extra && x?.script && !trusted.includes(x.id)) onlyCSS = true;
     if (x && !onlyCSS && x.script) await checkLaunch(x.script);
     if (reuseProof(x, onlyCSS)) return;
     stop();
     if (!x || disposed) return;
-    if (!onlyCSS && isProof(x) && w.__csProofV1) err('请先停用独立的「尺素 · 校样」，保留装帧架内的共用脚本。');
+    if (!onlyCSS && isProof(x) && w.__csProofV1)
+      err('请先停用独立的「尺素 · 校样」，保留装帧架内的共用脚本。');
     if (w.__astraFolioStudio || w.__ppBook02)
       err('请先在酒馆助手关闭独立的鲜花圣母、白夜装帧脚本，再启用这里的版本。');
     const a = (active = { id: x.id, onlyCSS, undo: [] });
@@ -1374,7 +1430,10 @@ async function mount(styles) {
         const kind = known(x);
         bindMenu(kind, a);
         if (isProof(x) && !node('cs-proof')) err('校样未加载，请检查尺素主题标记。');
-        if ((kind === 'af' && !d.querySelector('#af-folio')) || (kind === 'pp' && !d.querySelector('#pp-head')))
+        if (
+          (kind === 'af' && !d.querySelector('#af-folio')) ||
+          (kind === 'pp' && !d.querySelector('#pp-head'))
+        )
           err('装帧控件没有出现，请检查主题和脚本是否配套。');
       }
     } catch (e) {
@@ -1386,7 +1445,7 @@ async function mount(styles) {
     const old = state,
       restore = restart ? rememberReading() : null;
     try {
-      if (restart) await run(get(next.selected, next), next.onlyCSS);
+      if (restart) await run(get(next.selected, next), next.onlyCSS, next.desk || desk(), next.trusted);
       if (disposed) err('已停用');
       restore?.();
       await transact(next);
@@ -1404,7 +1463,9 @@ async function mount(styles) {
     }
   }
   function download(obj, label) {
-    const url = w.URL.createObjectURL(new w.Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' }));
+    const url = w.URL.createObjectURL(
+      new w.Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' }),
+    );
     const a = el('a');
     a.href = url;
     a.download = label.replace(/[\\/:*?"<>|]/g, '-') + '.json';
@@ -1483,7 +1544,8 @@ async function mount(styles) {
         parts.length === 1
       )
         return { items: obj.items.map((x) => validate(single(x))) };
-      const k = typeof obj?.custom_css === 'string' ? 'theme' : typeof obj?.content === 'string' ? 'script' : null;
+      const k =
+        typeof obj?.custom_css === 'string' ? 'theme' : typeof obj?.content === 'string' ? 'script' : null;
       if (!k) err('无法识别 ' + file);
       if (multi && k === 'theme') {
         obj.name = String(obj.name || file.replace(/\.(css|json)$/i, '')).trim();
@@ -1537,9 +1599,11 @@ async function mount(styles) {
     return add(p, 'p', '', s);
   }
   function view(t) {
-    dialog.classList.remove('quick', 'catalog', 'fullSet', 'library', 'organize');
+    dialog.classList.remove('quick', 'catalog', 'fullSet', 'library', 'organize', 'leaf');
     dirty = false;
     heading.textContent = t;
+    dialog.scrollTop = 0;
+    main.scrollTop = 0;
     main.replaceChildren();
     message('');
   }
@@ -1565,23 +1629,31 @@ async function mount(styles) {
     f.click();
   }
   async function select(x, onlyCSS = !!x?.script && !!state.muted?.includes(x.id)) {
+    let reading = x ? withRecent(itemKey(x)) : desk();
+    const extra = extraScript(x, reading);
+    if (extra?.script && !extra.muted && !extra.allowed && permission(extra.script))
+      reading = trustedDesk(itemKey(x), extra, reading);
     if (
+      !extra &&
       x?.script &&
       !onlyCSS &&
       !state.trusted.includes(x.id) &&
       !w.confirm('启用「' + title(x) + '」的脚本？它可访问酒馆页面和对话，请确认来源可信。')
     )
       return;
-    const trusted = x?.script && !onlyCSS ? [...new Set([...state.trusted, x.id])] : state.trusted;
-    const recent = x ? [x.id, ...(state.recent || []).filter((i) => i !== x.id && get(i))] : state.recent || [];
+    const trusted = !extra && x?.script && !onlyCSS ? [...new Set([...state.trusted, x.id])] : state.trusted;
+    const recent = x
+      ? [x.id, ...(state.recent || []).filter((i) => i !== x.id && get(i))]
+      : state.recent || [];
     const muted = (state.muted || []).filter((i) => i !== x?.id);
     if (x && onlyCSS) muted.push(x.id);
-    const items = x?.series && get(x.id) !== x ? state.items.map((y) => (y.id === x.id ? x : y)) : state.items;
+    const items =
+      x?.series && get(x.id) !== x ? state.items.map((y) => (y.id === x.id ? x : y)) : state.items;
     if (items !== state.items) pageTurns.add(items);
     await commit(
       {
         ...state,
-        desk: x ? withRecent(itemKey(x)) : desk(),
+        desk: reading,
         items,
         selected: x?.id || null,
         onlyCSS,
@@ -1591,6 +1663,7 @@ async function mount(styles) {
       },
       true,
     );
+    if (!switching) switched(currentKey());
     if (!x && !switching) await restoreNativeScript();
     dialog.close();
     return true;
@@ -1670,14 +1743,26 @@ async function mount(styles) {
     if (current) add(book, 'span', 'mark');
   }
   function roman(n) {
-    return 'X'.repeat(Math.floor(n / 10)) + ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX'][n % 10];
+    return (
+      'X'.repeat(Math.floor(n / 10)) + ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX'][n % 10]
+    );
   }
   // Keys keep native themes, independent works, series, and volumes separate.
   const bookKey = (x) => (x.series ? 's:' : 'b:') + x.id;
   const itemKey = (x) => (x.series ? 'v:' + x.id + ':' + x.theme.name : bookKey(x));
-  const settingsDefault = () => ({ groups: [], favorites: [], pins: [], recent: [], hidden: false, covers: {} });
+  const settingsDefault = () => ({
+    groups: [],
+    favorites: [],
+    pins: [],
+    recent: [],
+    hidden: false,
+    covers: {},
+  });
   const desk = () => state.desk || settingsDefault();
-  const withRecent = (k) => ({ ...desk(), recent: [k, ...desk().recent.filter((r) => r !== k)].slice(0, 20) });
+  const withRecent = (k) => ({
+    ...desk(),
+    recent: [k, ...desk().recent.filter((r) => r !== k)].slice(0, 20),
+  });
   async function saveDesk(patch, base = desk()) {
     await commit({ ...state, desk: { ...base, ...patch } });
   }
@@ -1693,7 +1778,14 @@ async function mount(styles) {
   }
   function indexBooks() {
     const index = new Map();
-    const insert = (r) => index.set(r.key, r);
+    const insert = (r) => {
+      const alias = cardOf(r.key).alias;
+      if (alias && !r.whole && !r.g) {
+        r.original = r.name;
+        r.name = alias;
+      }
+      index.set(r.key, r);
+    };
     for (const x of state.items) {
       insert({
         key: bookKey(x),
@@ -1705,7 +1797,15 @@ async function mount(styles) {
       });
       if (x.series)
         volumes(x).forEach((t, i) =>
-          insert({ key: 'v:' + x.id + ':' + t.name, name: t.name, x, t, i, tag: x.name, extra: x.series.author }),
+          insert({
+            key: 'v:' + x.id + ':' + t.name,
+            name: t.name,
+            x,
+            t,
+            i,
+            tag: x.name,
+            extra: x.series.author,
+          }),
         );
     }
     for (const o of nativeOptions())
@@ -1813,7 +1913,11 @@ async function mount(styles) {
     const a = add(main, 'footer', 'controls');
     btn(a, '藏书目录 · ' + count, () => catalogue(), 'primary');
     btn(a, '管理美化', () => home(), 'link');
-    if (cur?.script) btn(a, active.onlyCSS ? '开启脚本' : '关闭脚本', () => select(cur, !active.onlyCSS), 'link');
+    const links = add(main, 'div', 'readingNav');
+    if (index.has(currentKey())) btn(links, '当前美化', () => leaf(currentKey(), quick));
+    btn(links, '借阅报告', () => reportPage());
+    if (cur?.script && !extraScript(cur))
+      btn(a, active.onlyCSS ? '开启脚本' : '关闭脚本', () => select(cur, !active.onlyCSS), 'link');
     if (cur) btn(a, '恢复原外观', () => select(null), 'link');
     else btn(a, '导入作品', choosePack, 'link');
     showButtons(main);
@@ -1822,6 +1926,7 @@ async function mount(styles) {
     const tools = row();
     btn(tools, '藏书目录', () => catalogue());
     btn(tools, '陈列与书封', shelfEdit);
+    btn(tools, '借阅报告', () => reportPage());
     btn(tools, desk().hidden ? '恢复原生菜单' : '收起原生菜单', async () => {
       await saveDesk({ hidden: !desk().hidden });
       syncPicker();
@@ -1831,7 +1936,7 @@ async function mount(styles) {
     para(
       (helper()?.getScriptTrees
         ? '酒馆助手已连接 · 可从全局库选取停用的脚本'
-        : '独立运行 · 支持普通 JS 和仅样式') + '　／　1.0 β2',
+        : '独立运行 · 支持普通 JS 和仅样式') + '　／　1.0 β3',
     );
     if (!state.items.length)
       para('酒馆自带和已安装的主题都在「藏书目录」。在这里添加作品、创建丛书，或导入已有书架。');
@@ -1939,6 +2044,7 @@ async function mount(styles) {
       id: String(g.id),
       name: String(g.name),
       members: ids(g.members),
+      bg: safeBG(g.bg) ? g.bg : undefined,
       script: g.script
         ? { ...g.script, name: String(g.script.name), content: String(g.script.content), type: 'script' }
         : null,
@@ -1950,6 +2056,7 @@ async function mount(styles) {
     );
     return {
       groups,
+      cards: readCards(ds.cards),
       pins: ids(ds.pins),
       favorites: ids(ds.favorites),
       recent: ids(ds.recent),
@@ -1991,7 +2098,7 @@ async function mount(styles) {
       restore = add(l, 'input');
       restore.type = 'checkbox';
       restore.checked = !state.desk;
-      add(l, 'span', '', '恢复备份中的分组、收藏和书架顺序，替换当前整理记录。脚本需重新确认。');
+      add(l, 'span', '', '恢复备份中的分组、绑定、收藏和书架顺序，替换当前整理记录。脚本需重新确认。');
     }
     const line = row();
     btn(
@@ -2008,6 +2115,7 @@ async function mount(styles) {
         )
           return;
         syncPicker();
+        applyBackground(currentKey(), true);
         if (!active) await restoreNativeScript();
         quick();
       },
@@ -2038,7 +2146,10 @@ async function mount(styles) {
       ...legacyDecor(),
       migrated: true,
       desk: { ...desk(), pins },
-      muted: unique([...(state.muted || []), ...(s.muted || []).filter((k) => items.some((x) => x.id === k))]),
+      muted: unique([
+        ...(state.muted || []),
+        ...(s.muted || []).filter((k) => items.some((x) => x.id === k)),
+      ]),
     });
     older = [];
     quick();
@@ -2152,7 +2263,8 @@ async function mount(styles) {
     const words = unique(shared)
       .filter((s) => s.length <= 24)
       .filter(
-        (s, i, all) => !all.some((t, j) => i !== j && fold(t).includes(fold(s)) && (t.length > s.length || j < i)),
+        (s, i, all) =>
+          !all.some((t, j) => i !== j && fold(t).includes(fold(s)) && (t.length > s.length || j < i)),
       )
       .slice(0, 4);
     if (words.length) {
@@ -2197,12 +2309,675 @@ async function mount(styles) {
     show(0);
   }
 
+  // A temporary background belongs to this tab. Never edit chat metadata or global settings.
+  const cardOf = (k, ds = desk()) => ds.cards?.[k] || {};
+  const shared = (k, prop, ds = desk()) => ds.groups.find((g) => g[prop] && g.members.includes(k));
+  function backgroundFor(k, ds = desk()) {
+    const own = cardOf(k, ds).bg;
+    if (own !== undefined) return own;
+    if (k.startsWith('v:')) {
+      const series = cardOf('s:' + k.split(':')[1], ds).bg;
+      if (series !== undefined) return series;
+    }
+    return shared(k, 'bg', ds)?.bg;
+  }
+  const safeBG = (s) =>
+    typeof s === 'string' && !!s && s.length < 512 && !/[\\/\x00-\x1f]/.test(s) && s !== '.' && s !== '..';
+  const lockedBG = () => !!ctx().chatMetadata?.custom_background;
+  const bgName = (s) => s?.replace(/\.[a-z0-9]+$/i, '') || '';
+  const bgUrl = (s) => 'backgrounds/' + encodeURIComponent(s);
+  const bgLayer = () => node('bg1')?.style;
+  let painted = null,
+    bgSeq = 0,
+    manualFor = '',
+    bgList = null;
+  function globalBG() {
+    if (lockedBG()) return '';
+    const url = bgLayer()?.backgroundImage || '';
+    const m = url.match(/backgrounds\/([^"')]+)["']?\)$/);
+    try {
+      if (m) return decodeURIComponent(m[1]);
+    } catch {}
+    return d.querySelector('#bg_menu_content .selected-background')?.getAttribute('bgfile') || '';
+  }
+  function clearPainting() {
+    ++bgSeq;
+    const style = bgLayer();
+    if (painted && style?.backgroundImage === painted.image && !lockedBG())
+      style.backgroundImage = painted.old;
+    painted = null;
+  }
+  async function listBackgrounds(refresh = false) {
+    if (bgList && !refresh) return bgList;
+    const res = await fetch(hostUrl('/api/backgrounds/all'), {
+      method: 'POST',
+      headers: ctx().getRequestHeaders(),
+      body: '{}',
+      signal: ctrl.signal,
+    });
+    if (!res.ok) throw Error('未能读取酒馆背景库。');
+    const data = await res.json();
+    return (bgList = new Set((data.images || data).map((x) => x.filename || x).filter(safeBG)));
+  }
+  function applyBackground(k = currentKey(), force = false) {
+    const name = backgroundFor(k);
+    if (force || manualFor !== k) manualFor = '';
+    const style = bgLayer(),
+      seq = ++bgSeq;
+    if (!style || disposed) return;
+    if (lockedBG()) {
+      painted = null;
+      return;
+    }
+    if (painted && painted.image !== style.backgroundImage) {
+      if (painted.k === k && !force) manualFor = k;
+      painted = null;
+    }
+    if (!safeBG(name) || manualFor === k) {
+      if (painted) clearPainting();
+      return;
+    }
+    if (painted?.name === name) {
+      painted.k = k;
+      return;
+    }
+    const previous = style.backgroundImage;
+    // The gallery can show just one folder. Verify unseen filenames against the full list.
+    const paint = () => {
+      if (disposed || seq !== bgSeq || lockedBG() || currentKey() !== k || style.backgroundImage !== previous)
+        return;
+      const old = painted?.old ?? previous;
+      style.backgroundImage = 'url("' + bgUrl(name) + '")';
+      painted = { old, k, name, image: style.backgroundImage };
+    };
+    if (
+      bgList?.has(name) ||
+      Array.from(d.querySelectorAll('#bg_menu_content .bg_example')).some(
+        (e) => e.getAttribute('bgfile') === name,
+      )
+    )
+      paint();
+    else
+      listBackgrounds(true)
+        .then((list) => {
+          if (seq !== bgSeq || disposed) return;
+          if (list.has(name)) paint();
+          else {
+            clearPainting();
+            w.toastr?.warning('酒馆背景库里找不到「' + name + '」，已保留原背景。', '装帧架');
+          }
+        })
+        .catch(() => {
+          if (!disposed && seq === bgSeq) clearPainting();
+        });
+  }
+  function watchBackground() {
+    const { eventSource, eventTypes } = ctx();
+    const change = () => {
+      if (!disposed) applyBackground();
+    };
+    const reset = () => {
+      if (painted && bgLayer()?.backgroundImage !== painted.image) painted = null;
+      change();
+    };
+    const chat = () => {
+      if (disposed) return;
+      if (lockedBG() || painted?.image !== bgLayer()?.backgroundImage) painted = null;
+      applyBackground();
+    };
+    if (eventTypes?.CHAT_CHANGED && eventSource) {
+      eventSource.on(eventTypes.CHAT_CHANGED, chat);
+      ctrl.signal.addEventListener('abort', () => eventSource.removeListener(eventTypes.CHAT_CHANGED, chat));
+    }
+    on(d, 'click', (e) => {
+      const item = e.target.closest?.('.bg_example');
+      if (!item) return;
+      if (e.target.closest('[data-action="unlock"],.bg_button_unlock')) {
+        setTimeout(reset, 0);
+        return;
+      }
+      if (
+        !item.closest('#bg_menu_content') ||
+        e.target.closest('[data-action],button,.mobile-only-menu-toggle,.bg_button') ||
+        lockedBG()
+      )
+        return;
+      if (
+        painted &&
+        bgLayer()?.backgroundImage === painted.image &&
+        item.getAttribute('bgfile') !== painted.name
+      )
+        return;
+      if (painted || backgroundFor(currentKey())) {
+        ++bgSeq;
+        painted = null;
+        manualFor = currentKey();
+      }
+    });
+    change();
+  }
+  function bgGrid(parent, choose) {
+    const input = add(parent, 'input');
+    input.type = 'search';
+    input.placeholder = '搜索酒馆背景';
+    const grid = add(parent, 'div', 'bgGrid');
+    para('正在读取背景库…', grid);
+    listBackgrounds(true)
+      .then((files) => {
+        if (!grid.isConnected) return;
+        function draw() {
+          grid.replaceChildren();
+          const q = input.value.toLowerCase().trim();
+          for (const file of files) {
+            if (!file.toLowerCase().includes(q)) continue;
+            const b = btn(grid, '', () => choose(file));
+            b.title = file;
+            const img = add(b, 'img');
+            img.alt = '';
+            img.loading = 'lazy';
+            img.decoding = 'async';
+            img.src = ctx().getThumbnailUrl('bg', file);
+            add(b, 'span', '', bgName(file));
+          }
+          if (!grid.childElementCount) para('没有找到背景。', grid);
+        }
+        input.oninput = draw;
+        draw();
+      })
+      .catch((e) => {
+        grid.textContent = e.message;
+      });
+  }
+  function bgChoices(parent, value, choose, inherited) {
+    if (lockedBG()) para('当前聊天已锁定背景。关联仅在未锁定时显示。', parent);
+    const tools = row(parent);
+    const now = globalBG();
+    const bind = btn(tools, '绑定当前背景', () => choose(now), 'primary');
+    bind.disabled = !safeBG(now);
+    if (value !== undefined) btn(tools, inherited ? '恢复继承' : '解除绑定', () => choose(undefined));
+    if (inherited && value !== null) btn(tools, '仅用酒馆背景', () => choose(null));
+    bgGrid(parent, choose);
+  }
+  function removeCards(x) {
+    const cards = { ...desk().cards };
+    delete cards[bookKey(x)];
+    if (x.series) for (const k of Object.keys(cards)) if (k.startsWith('v:' + x.id + ':')) delete cards[k];
+    return { ...desk(), cards };
+  }
+  function readCards(data) {
+    const cards = {};
+    for (const [key, value] of Object.entries(data || {})) {
+      if (!/^[nbsv]:.+/.test(key) || !value) continue;
+      const card = (cards[key] = {});
+      if (typeof value.alias === 'string') card.alias = value.alias.trim().slice(0, 90);
+      if (safeBG(value.bg) || value.bg === null) card.bg = value.bg;
+      if (value.script?.content && typeof value.script.content === 'string' && /^[nv]:/.test(key)) {
+        card.script = { ...value.script, name: String(value.script.name || '独立脚本'), type: 'script' };
+        card.id = uid();
+      }
+      if (value.muted) card.muted = true;
+    }
+    return cards;
+  }
+  async function patchCard(k, patch) {
+    const cards = { ...desk().cards, [k]: { ...cardOf(k), ...patch } };
+    await saveDesk({ cards });
+    if ('bg' in patch) applyBackground(currentKey(), currentKey() === k || k === 's:' + active?.id);
+  }
+  function editBackground(r, back) {
+    const k = r.key,
+      own = cardOf(k).bg,
+      from = shared(k, 'bg')?.name || (r.x?.series && r.i != null && cardOf(bookKey(r.x)).bg ? r.x.name : '');
+    view('专属背景');
+    btn(main, '‹ ' + r.name, back, 'backLeaf');
+    para(
+      '当前设置　' +
+        (own === null ? '仅用酒馆背景' : bgName(backgroundFor(k)) || '未绑定') +
+        (from && own === undefined ? ' · 跟随' + from : ''),
+    );
+    bgChoices(
+      main,
+      own,
+      async (bg) => {
+        await patchCard(k, { bg });
+        back();
+      },
+      from,
+    );
+  }
+
+  // Separate from the library revision. A failed statistics write cannot block switching.
+  const dateKey = (date = new Date()) =>
+    [
+      date.getFullYear(),
+      String(date.getMonth() + 1).padStart(2, '0'),
+      String(date.getDate()).padStart(2, '0'),
+    ].join('-');
+  const journalKey = () => 'bibliotheque.reads.' + encodeURIComponent(libraryAccount) + ':';
+  let lastRead = '',
+    statError = false;
+  function switched(k) {
+    if (!k || k === 'n:' || k === lastRead || trial || disposed) return;
+    lastRead = k;
+    applyBackground(k, true);
+    try {
+      const date = dateKey(),
+        id = journalKey() + date.slice(0, 7);
+      const days = JSON.parse(w.localStorage.getItem(id) || '{}');
+      const day = (days[date] ??= { counts: {}, pairs: {} });
+      day.counts[k] = (day.counts[k] || 0) + 1;
+      const bg = !lockedBG() && backgroundFor(k) && painted?.k !== k ? '' : globalBG();
+      if (safeBG(bg) && !/^__(transparent)\./.test(bg)) {
+        const pair = JSON.stringify([k, bg]);
+        day.pairs[pair] = (day.pairs[pair] || 0) + 1;
+      }
+
+      w.localStorage.setItem(id, JSON.stringify(days));
+    } catch {
+      statError = true;
+    }
+  }
+  function records(prefix = '') {
+    const data = [];
+    try {
+      const base = journalKey();
+      for (let i = 0; i < w.localStorage.length; i++) {
+        const k = w.localStorage.key(i);
+        if (!k?.startsWith(base + prefix) || !/^\d{4}-\d{2}$/.test(k.slice(base.length))) continue;
+        const days = JSON.parse(w.localStorage.getItem(k));
+        for (const [date, day] of Object.entries(days || {})) data.push({ date, ...day });
+      }
+    } catch {
+      statError = true;
+    }
+    return data.sort((a, b) => a.date.localeCompare(b.date));
+  }
+  function bookTotal(key) {
+    const reads = records().filter((day) => day.counts[key]);
+    const total = reads.reduce((n, d) => n + d.counts[key], 0);
+    return total
+      ? '启用 ' + total + ' 次　·　最近 ' + reads.at(-1).date.replaceAll('-', '.')
+      : '还没有切换记录';
+  }
+  function figures(days) {
+    const totals = new Map(),
+      pairs = new Map(),
+      streaks = new Map();
+    let count = 0,
+      peak = 0,
+      peakDate = '',
+      streak = 0,
+      longest = '';
+    for (const day of days) {
+      let sum = 0;
+      for (const [k, n] of Object.entries(day.counts)) {
+        sum += n;
+        totals.set(k, (totals.get(k) || 0) + n);
+        const before = streaks.get(k),
+          date = Date.parse(day.date);
+        const length = before && date - before.date === 86400000 ? before.length + 1 : 1;
+        streaks.set(k, { date, length });
+        if (length > streak) {
+          streak = length;
+          longest = k;
+        }
+      }
+      count += sum;
+      if (sum > peak) {
+        peak = sum;
+        peakDate = day.date;
+      }
+      for (const [k, n] of Object.entries(day.pairs)) pairs.set(k, (pairs.get(k) || 0) + n);
+    }
+    const rank = (map) => [...map].sort((a, b) => b[1] - a[1]);
+    return { count, peak, peakDate, streak, longest, top: rank(totals), pair: rank(pairs)[0] };
+  }
+  function reportPage(period = dateKey().slice(0, 7)) {
+    view('借 阅 报 告');
+    dialog.classList.add('leaf');
+    const monthly = period.length === 7,
+      now = dateKey(),
+      year = period.slice(0, 4);
+    const idx = indexBooks(),
+      titleOf = (k) => idx.get(k)?.name || (k.startsWith('n:') ? k.slice(2) : '已移除的美化');
+    const bar = add(main, 'div', 'leafNav');
+    btn(bar, '‹ 书架', quick);
+    for (const [label, value] of [
+      ['月度', monthly ? period : year + '-' + (year === now.slice(0, 4) ? now.slice(5, 7) : '12')],
+      ['年度', year],
+    ])
+      btn(bar, label, () => reportPage(value), value === period ? 'primary' : '');
+    const line = add(main, 'div', 'dates');
+    const move = (by) => {
+      const t = new Date(+year, monthly ? Number(period.slice(5)) - 1 : 0, 1);
+      t.setMonth(t.getMonth() + by * (monthly ? 1 : 12));
+      return reportPage(dateKey(t).slice(0, period.length));
+    };
+    btn(line, '‹', () => move(-1)).ariaLabel = '上一期';
+    const label = year + ' 年' + (monthly ? ' ' + Number(period.slice(5)) + ' 月' : '');
+    add(line, 'span', '', label);
+    const next = btn(line, '›', () => move(1));
+    next.ariaLabel = '下一期';
+    next.disabled = period >= now.slice(0, period.length);
+    const days = records(period);
+    if (statError) para('浏览器存储不可用，部分记录可能缺失。');
+    if (!days.length) {
+      para('这一期还没有记录。每次换到另一款美化，都会在这里记一笔。试阅和刷新不计入。');
+      return;
+    }
+    const { count, top, peak, peakDate, pair, streak, longest } = figures(days);
+    const hero = add(main, 'div', 'front');
+    add(hero, 'small', '', 'EX LIBRIS   ·   ' + (monthly ? 'MENSIS' : 'ANNUS'));
+    add(hero, 'h2', '', titleOf(top[0][0]));
+    add(hero, 'span', '', '最常翻阅　·　' + top[0][1] + ' 次');
+    const metrics = add(main, 'div', 'measures');
+    for (const [n, text] of [
+      [top.length, '款美化'],
+      [count, '次切换'],
+      [days.length, '天有记录'],
+    ]) {
+      const span = add(metrics, 'span');
+      add(span, 'strong', '', n);
+      add(span, 'small', '', text);
+    }
+    const facts = [['切换最多', peakDate.slice(5).replace('-', ' 月 ') + ' 日　' + peak + ' 次']];
+    if (streak > 1) facts.push(['连续启用', titleOf(longest) + ' · ' + streak + ' 天']);
+    if (pair) {
+      const [k, bg] = JSON.parse(pair[0]);
+      facts.push(['常用搭配', titleOf(k) + ' × ' + bgName(bg) + ' · ' + pair[1] + ' 次']);
+    }
+    for (const [name, val] of facts) leafRow(main, name, val);
+    if (top.length > 1) {
+      add(main, 'div', 'rubric', '常 翻 的 几 册');
+      for (const [k, n] of top.slice(0, 5)) {
+        const r = leafRow(main, titleOf(k), n + ' 次');
+        r.classList.add('meter');
+        r.style.setProperty('--amount', (100 * n) / top[0][1] + '%');
+      }
+    }
+    const foot = add(main, 'footer', 'leafNav');
+    btn(
+      foot,
+      '保存藏书票',
+      () => saveTicket(label, titleOf(top[0][0]), top[0][1], count, top.length, days.length),
+      'primary',
+    );
+    btn(foot, '清空记录', () => {
+      if (!w.confirm('清空此账号在本机的所有月份和年度记录？无法撤销。书库与绑定不受影响。')) return;
+      for (let i = w.localStorage.length - 1; i >= 0; i--) {
+        const k = w.localStorage.key(i);
+        if (k?.startsWith(journalKey())) w.localStorage.removeItem(k);
+      }
+      reportPage(period);
+    });
+    para('仅记录本机正式切换。藏书票只展示本期最常用的美化名和统计数字。');
+  }
+  function saveTicket(label, title, n, count, size, days) {
+    const canvas = el('canvas');
+    canvas.width = 1024;
+    canvas.height = 1360;
+    const c = canvas.getContext('2d');
+    c.fillStyle = '#f5eddb';
+    c.fillRect(0, 0, 1024, 1360);
+    c.strokeStyle = '#a38160';
+    c.lineWidth = 2;
+    for (const m of [43, 53]) c.strokeRect(m, m, 1024 - 2 * m, 1360 - 2 * m);
+    function print(text, y, px, red = false) {
+      c.fillStyle = red ? '#842d2c' : '#473529';
+      c.textAlign = 'center';
+      c.font = px + 'px Georgia, ShelfSong, SimSun, serif';
+      c.fillText(text, 512, y, 835);
+    }
+    print('E X    L I B R I S', 175, 34, true);
+    print('❦', 285, 72, true);
+    print(label + '   ·   借 阅 报 告', 375, 37);
+    print('最 常 翻 阅', 528, 32, true);
+    print(title, 650, 75);
+    print('启用 ' + n + ' 次', 748, 36);
+    print('·    ─────    ❦    ─────    ·', 868, 26, true);
+    print(size + ' 款美化     ' + count + ' 次切换     ' + days + ' 天有记录', 999, 39);
+    print('装 帧 架   ·   Bibliothèque', 1215, 36, true);
+    const a = el('a');
+    a.download = '装帧架-' + label + '.png';
+    a.href = canvas.toDataURL();
+    a.click();
+  }
+
+  function leafRow(parent, label, value, fn) {
+    const line = fn ? btn(parent, '', fn, 'ledger action') : add(parent, 'div', 'ledger');
+    add(line, 'span', '', label);
+    add(line, 'span', '', value);
+    return line;
+  }
+  function leafBtn(parent, k, back) {
+    const badge = btn(parent, '', () => leaf(k, back), 'ticket');
+    badge.ariaLabel = '详情 · ' + indexName(parent);
+    badge.title = '美化详情';
+    const card = cardOf(k);
+    if (
+      card.script ||
+      shared(k, 'script') ||
+      backgroundFor(k) ||
+      ((k.startsWith('b:') || k.startsWith('v:')) && get(k.split(':')[1])?.script)
+    )
+      badge.classList.add('inked');
+    function indexName(row) {
+      return row.querySelector('.chapterTitle')?.textContent || '美化';
+    }
+  }
+  function leaf(k, back) {
+    const r = indexBooks().get(k);
+    if (!r) return back();
+    const redraw = () => leaf(k, back);
+    view('藏 书 票');
+    dialog.classList.add('leaf');
+    const nav = add(main, 'div', 'leafNav');
+    btn(nav, '‹ 返回', back);
+    const fav = desk().favorites.includes(k);
+    btn(
+      nav,
+      fav ? '已收藏' : '收藏',
+      async () => {
+        await saveDesk({
+          favorites: fav ? desk().favorites.filter((i) => i !== k) : [...desk().favorites, k],
+        });
+        redraw();
+      },
+      fav ? 'primary' : '',
+    );
+    const front = add(main, 'div', 'front');
+    const groups = desk().groups.filter((g) => g.members.includes(k));
+    add(front, 'small', '', 'EX     LIBRIS');
+    const name = add(front, 'h2');
+    const rename = btn(
+      name,
+      r.name,
+      () => {
+        const input = add(front, 'input');
+        input.placeholder = '留空恢复原名';
+        input.maxLength = 90;
+        input.value = r.name;
+        name.hidden = true;
+        const tools = row(front);
+        btn(tools, '取消', redraw);
+        btn(
+          tools,
+          '保存显示名',
+          async () => {
+            const label = input.value.trim();
+            await patchCard(k, { alias: label === (r.original || r.name) ? undefined : label || undefined });
+            redraw();
+          },
+          'primary',
+        );
+        input.select();
+      },
+      'bookName',
+    );
+    rename.title = '更改显示名，不改原文件';
+    if (r.original) add(front, 'span', '', r.original);
+    const meta = [r.i != null ? r.x.name : '', ...groups.map((g) => g.name)].filter(Boolean);
+    if (meta.length) add(front, 'span', '', meta.join('　·　'));
+    const book = r.x;
+    leafRow(
+      main,
+      '美化文件',
+      r.native ? '酒馆原生' : r.i != null ? '丛书分册' : book?.version || '本地作品',
+      book ? () => (book.series ? editSeries(book) : edit(book)) : null,
+    );
+    const info = scriptInfo(r);
+    const script = info.script;
+    leafRow(
+      main,
+      '配套脚本',
+      script
+        ? (info.muted ? '已暂停 · ' : info.source ? info.source + ' · ' : '') + (script.name || '独立脚本')
+        : info.muted
+          ? '仅用样式'
+          : '＋ 添加',
+      () => scriptPage(k, redraw),
+    );
+    if (r.native && script && !info.muted && !info.allowed) para('下次从装帧架启用时确认脚本。');
+    const bg = backgroundFor(k);
+    leafRow(
+      main,
+      '专属背景',
+      bg
+        ? (cardOf(k).bg === undefined ? '继承 · ' : '') + bgName(bg)
+        : bg === null
+          ? '仅用酒馆背景'
+          : '＋ 绑定',
+      () => editBackground(r, redraw),
+    );
+    if (lockedBG() && bg) para('此聊天已锁定背景，离开后再显示绑定图。');
+    btn(main, bookTotal(k) + '　›', () => reportPage(), 'counts');
+    const foot = add(main, 'footer', 'leafNav'),
+      pinned = desk().pins.includes(k);
+    btn(foot, '试阅', () => beginTrial([r]));
+    btn(foot, pinned ? '下架' : '上架', async () => {
+      await pin([k], !pinned);
+      redraw();
+    });
+    btn(foot, '启用美化', () => activate(r), 'primary');
+  }
+  function scriptInfo(r) {
+    const c = cardOf(r.key);
+    if (c.script || c.muted) return c;
+    if (r.x?.script)
+      return { script: r.x.script, muted: state.muted?.includes(r.x.id), source: r.x.series ? '丛书' : '' };
+    const g = shared(r.key, 'script');
+    return g ? { ...g, source: g.name } : {};
+  }
+  function scriptPage(k, back) {
+    const r = indexBooks().get(k),
+      card = cardOf(k),
+      s = scriptInfo(r),
+      book = r.x,
+      standalone = !!book && !book.series;
+    const inherited = book?.script && !standalone ? book.name : shared(k, 'script')?.name;
+    view('配套脚本');
+    btn(main, '‹ ' + r.name, back, 'backLeaf');
+    const own = card.script || (standalone && book.script);
+    leafRow(main, own ? '独立脚本' : s.source ? '跟随' + s.source : '当前设置', s.script?.name || '仅用样式');
+    if (s.muted) para('本册当前仅使用样式。');
+    const update = async (patch) => {
+      const oldCards = desk().cards;
+      await patchCard(k, patch);
+      try {
+        if (currentKey() === k) {
+          if (r.native) await launchNative(k, true);
+          else if (!(await select(asWork(r)))) {
+            await saveDesk({ cards: oldCards });
+            return;
+          }
+        }
+      } catch (e) {
+        await saveDesk({ cards: oldCards });
+        if (r.native) await restoreNativeScript();
+        else if (currentKey() === k) await run(get(active.id), state.onlyCSS);
+        throw e;
+      }
+      if (dialog.open) back();
+    };
+    const accept = async (script) => {
+      if (!script?.content?.trim() || legacy(script) || script.content.includes('__bindingShelf01'))
+        err('请选一份配套脚本。');
+      if (/^\s*(import\s*['"{*]|export\s+)/m.test(script.content)) err('请使用无需模块导入的独立脚本。');
+      if (standalone) {
+        if (
+          await merge([{ ...book, script }], false, {
+            muted: (state.muted || []).filter((x) => x !== book.id),
+            desk: { ...desk(), cards: { ...desk().cards, [k]: { ...card, muted: false } } },
+          })
+        )
+          back();
+      } else await update({ id: card.id || uid(), script, muted: false, allowed: false });
+    };
+    const tools = row();
+    btn(tools, own ? '替换脚本' : '导入脚本', () => pick((data) => accept(data.script)), 'primary');
+    helperButton(tools, accept);
+    const more = row();
+    if (own && standalone) {
+      const muted = state.muted?.includes(book.id);
+      btn(more, muted ? '启用脚本' : '暂停脚本', async () => {
+        if (currentKey() === k) return select(book, !muted);
+        await commit({
+          ...state,
+          muted: muted ? state.muted.filter((i) => i !== book.id) : [...(state.muted || []), book.id],
+        });
+        back();
+      });
+      btn(more, '解除关联', async () => {
+        if (!w.confirm('移除这本作品的脚本？助手原件不受影响。')) return;
+        if (
+          await merge([{ ...book, script: null }], false, {
+            muted: (state.muted || []).filter((i) => i !== book.id),
+          })
+        )
+          back();
+      });
+    } else {
+      if (own || inherited || card.muted)
+        btn(more, card.muted ? (own ? '启用脚本' : '恢复继承') : own ? '暂停脚本' : '仅用样式', () =>
+          update({ muted: !card.muted }),
+        );
+      if (own)
+        btn(more, inherited ? '恢复继承' : '解除关联', async () => {
+          if (
+            !w.confirm(
+              '移除独立脚本' + (inherited ? '，恢复跟随「' + inherited + '」' : '') + '？助手原件不受影响。',
+            )
+          )
+            return;
+          await update({ script: null, allowed: false, muted: false });
+        });
+    }
+    para('可导入助手脚本 JSON 或独立 JS。从助手选择时，先停用全局库里的原件。装帧架只保存一份副本。');
+    if (inherited && !standalone) para('本册可单独设置，不影响「' + inherited + '」的其他成员。');
+  }
+  // Imported works retain their original script and trust. Overrides have separate identities.
+  function extraScript(x, ds = desk()) {
+    if (!x || x.previewNative) return;
+    const k = itemKey(x),
+      card = cardOf(k, ds);
+    return card.script || card.muted ? card : !x.script ? shared(k, 'script', ds) : undefined;
+  }
+  function trustedDesk(k, link, ds = desk()) {
+    return cardOf(k, ds) === link
+      ? { ...ds, cards: { ...ds.cards, [k]: { ...link, allowed: true } } }
+      : { ...ds, groups: ds.groups.map((g) => (g === link ? { ...g, allowed: true } : g)) };
+  }
+  function permission(script) {
+    return w.confirm('启用「' + script.name + '」？脚本能访问酒馆页面和对话。仅同意可信代码。');
+  }
+
   function groupForm(g, done) {
     view(g ? '管理书目' : '新建书目');
     const input = add(main, 'input');
     input.placeholder = '书目名称';
     input.value = g?.name || '';
     const base = g || { id: uid(), members: [] };
+    let bg = base.bg;
     let script = base.script,
       muted = !!base.muted;
     const label = para('');
@@ -2229,7 +3004,28 @@ async function mount(styles) {
     check.type = 'checkbox';
     check.checked = muted;
     add(l, 'span', '', '暂停共用脚本');
-    para('共用脚本作用于组内酒馆原生主题。自带脚本的作品与丛书沿用自己的设置。每个原生主题只关联一份脚本。');
+    const bgBox = add(main, 'details', 'groupBG'),
+      summary = add(bgBox, 'summary'),
+      inside = add(bgBox, 'div');
+    const labelBg = () => {
+      summary.textContent = '共用背景　' + (bgName(bg) || '＋ 绑定');
+    };
+    labelBg();
+    bgBox.ontoggle = () => {
+      inside.replaceChildren();
+      if (bgBox.open)
+        bgChoices(
+          inside,
+          bg,
+          (v) => {
+            bg = v;
+            labelBg();
+            bgBox.open = false;
+          },
+          false,
+        );
+    };
+    para('单册设置优先。没有独立设置的成员跟随书目。更改后点「保存书目」。');
     const line = row();
     btn(
       line,
@@ -2242,6 +3038,7 @@ async function mount(styles) {
           ...base,
           name,
           script,
+          bg,
           muted: check.checked,
           allowed: script === base.script && !!base.allowed,
         };
@@ -2268,18 +3065,32 @@ async function mount(styles) {
       );
   }
   async function updateGroups(groups, extra = {}) {
-    const seen = new Set();
-    for (const g of groups)
-      if (g.script)
-        for (const k of g.members)
-          if (k.startsWith('n:')) {
-            if (seen.has(k)) err('「' + k.slice(2) + '」已有另一份共用脚本。请先解除旧关联。');
+    for (const prop of ['script', 'bg']) {
+      const seen = new Set();
+      for (const g of groups)
+        if (g[prop])
+          for (const k of g.members) {
+            if (seen.has(k))
+              err(
+                '「' +
+                  (indexBooks().get(k)?.name || k.slice(2)) +
+                  '」已有另一份共用' +
+                  (prop === 'script' ? '脚本' : '背景') +
+                  '。请先解除旧关联。',
+              );
             seen.add(k);
           }
-    const k = nativeKey(),
-      prev = binding(k);
-    await saveDesk({ groups, ...extra });
-    if (!active && prev !== binding(k)) await restoreNativeScript();
+    }
+    const k = currentKey(),
+      prev = binding(k),
+      before = backgroundFor(k);
+    const next = { ...desk(), groups, ...extra };
+    const after = binding(k, next);
+    const changed = prev?.script !== after?.script || prev?.muted !== after?.muted || prev?.id !== after?.id;
+    if (active && changed && !get(active.id)?.script) await commit({ ...state, desk: next }, true);
+    else await saveDesk({}, next);
+    if (!active && changed) await restoreNativeScript();
+    if (before !== backgroundFor(k)) applyBackground(k, true);
   }
   function propose(list, back) {
     view('整理建议');
@@ -2334,7 +3145,7 @@ async function mount(styles) {
     );
     btn(line, '返回', back);
   }
-  function catalogue(scope = 'all', editing = false, target = null) {
+  function catalogue(scope = 'all', editing = false, target = null, resume = null) {
     const ds = desk(),
       index = indexBooks(),
       all = [...index.values()].filter((r) => !r.g && !r.whole);
@@ -2421,8 +3232,11 @@ async function mount(styles) {
           input.oninput = () => input.setCustomValidity('');
           return;
         }
-        if (g?.script && !w.confirm('加入后，组中的原生主题会关联「' + g.script.name + '」。继续吗？')) return;
-        const target = g ? { ...g, members: unique([...g.members, ...keys]) } : { name, id: uid(), members: keys };
+        if (g?.script && !w.confirm('加入后，组中的原生主题会关联「' + g.script.name + '」。继续吗？'))
+          return;
+        const target = g
+          ? { ...g, members: unique([...g.members, ...keys]) }
+          : { name, id: uid(), members: keys };
         try {
           await updateGroups(g ? ds.groups.map((h) => (h === g ? target : h)) : [...ds.groups, target]);
         } catch (e) {
@@ -2512,7 +3326,9 @@ async function mount(styles) {
           btn(foot, '移出', async () => {
             if (!keys.length) return;
             await updateGroups(
-              ds.groups.map((g) => (g === group ? { ...g, members: g.members.filter((k) => !chosen.has(k)) } : g)),
+              ds.groups.map((g) =>
+                g === group ? { ...g, members: g.members.filter((k) => !chosen.has(k)) } : g,
+              ),
             );
             redraw();
           });
@@ -2561,11 +3377,13 @@ async function mount(styles) {
               ? loose
               : all;
       if (target) rows = rows.filter((r) => !target.members.includes(r.key));
-      if (q && scope === 'loose') rows = rows.filter((r) => titleIncludes(r.name, q));
+      if (q && scope === 'loose')
+        rows = rows.filter((r) => titleIncludes(r.name, q) || (r.original && titleIncludes(r.original, q)));
       else if (q)
         rows = rows.filter((r) =>
           [
             r.name,
+            r.original,
             r.tag,
             r.extra,
             r.i == null ? r.x?.theme?.name : null,
@@ -2574,7 +3392,8 @@ async function mount(styles) {
         );
       const visible = overview ? loose : rows;
       list.replaceChildren();
-      for (const b of tabs.querySelectorAll('[data-scope]')) b.ariaPressed = String(b.dataset.scope === scope);
+      for (const b of tabs.querySelectorAll('[data-scope]'))
+        b.ariaPressed = String(b.dataset.scope === scope);
       if (overview) {
         const groups = [
           ...ds.groups.map((g) => index.get('g:' + g.id)),
@@ -2593,8 +3412,9 @@ async function mount(styles) {
       }
       for (const [i, r] of visible.entries()) {
         let timer, x, y;
+        const holder = editing ? list : add(list, 'div', 'withTicket');
         const b = btn(
-          list,
+          holder,
           '',
           () => {
             if (editing) {
@@ -2625,6 +3445,10 @@ async function mount(styles) {
                   ? r.tag
                   : '单册';
         add(b, 'span', 'chapterState', b.dataset.state);
+        if (!editing)
+          leafBtn(holder, r.key, () =>
+            catalogue(scope, false, null, { q: search.value, top: list.scrollTop }),
+          );
         b.oncontextmenu = (e) => e.preventDefault();
         b.onpointerdown = (e) => {
           if (editing || e.button) return;
@@ -2645,14 +3469,18 @@ async function mount(styles) {
       }
       if (!list.childElementCount)
         para(
-          scope === 'loose' ? '没有匹配的未归类散册。切到「全部」可查找已分组作品。' : '这里还没有匹配的册目。',
+          scope === 'loose'
+            ? '没有匹配的未归类散册。切到「全部」可查找已分组作品。'
+            : '这里还没有匹配的册目。',
           list,
         );
       mark();
       list.scrollTop = scroll;
     }
     search.oninput = () => render(true);
+    if (resume) search.value = resume.q;
     render();
+    if (resume) list.scrollTop = resume.top;
   }
 
   // 0.5.1 kept its cover images and section labels in constants outside the database.
@@ -2744,7 +3572,8 @@ async function mount(styles) {
     const n = t?.name || s?.name || '',
       tag = s?.name?.match(/(?:^|\s)v?(\d+(?:\.\d+)*)\s*$/i)?.[1];
     const name =
-      base?.name || (/鲜花圣母/.test(n) ? '鲜花圣母' : /白夜/.test(n) ? '白夜' : n.replace(/\.(css|js)$/i, ''));
+      base?.name ||
+      (/鲜花圣母/.test(n) ? '鲜花圣母' : /白夜/.test(n) ? '白夜' : n.replace(/\.(css|js)$/i, ''));
     return {
       id: base?.id || uid(),
       theme: t,
@@ -2850,7 +3679,8 @@ async function mount(styles) {
       old && state.selected === old.id ? '保存并应用' : '保存',
       async () => {
         const x = validate(read());
-        if (state.items.some((y) => y.name === x.name && y.id !== x.id)) err('已有同名作品，请从原条目更新。');
+        if (state.items.some((y) => y.name === x.name && y.id !== x.id))
+          err('已有同名作品，请从原条目更新。');
         await merge([x]);
       },
       'primary',
@@ -2866,12 +3696,17 @@ async function mount(styles) {
           await commit(
             {
               ...state,
+              desk: removeCards(old),
               items: state.items.filter((y) => y.id !== old.id),
               selected: off ? null : state.selected,
               trusted: state.trusted.filter((i) => i !== old.id),
             },
             off,
           );
+          if (off) {
+            switched(nativeKey());
+            await restoreNativeScript();
+          }
           home('已删除 ' + old.name);
         },
         'danger',
@@ -2893,13 +3728,18 @@ async function mount(styles) {
   async function merge(items, back = false, extra = {}) {
     const next = { ...state, ...extra, items: state.items.slice(), trusted: state.trusted.slice() };
     const seen = new Set();
-    let restart = false;
+    let restart = !!(
+      extra.desk &&
+      active &&
+      (extraScript(get(active.id)) || extraScript(get(active.id), extra.desk))
+    );
     for (const src of items) {
       validate(src);
       const old = match(src);
       const x = {
         ...single(src),
-        id: old?.id || (/^[a-z\d-]{1,90}$/i.test(src.id || '') && typeof src.id === 'string' ? src.id : uid()),
+        id:
+          old?.id || (/^[a-z\d-]{1,90}$/i.test(src.id || '') && typeof src.id === 'string' ? src.id : uid()),
       };
       if (seen.has(x.id) || next.items.some((y) => y.name === x.name && y.id !== x.id))
         err('包内条目重复或发生名称冲突。');
@@ -2928,6 +3768,7 @@ async function mount(styles) {
         pins: [...new Set([...desk().pins, ...next.items.filter((x) => !get(x.id)).map(bookKey)])],
       };
     await commit(next, restart);
+    if (restart) applyBackground();
     applyDecor();
     home(
       mode === 'temporary'
@@ -3163,7 +4004,8 @@ async function mount(styles) {
         capture(e, 'change', update);
         capture(e, 'input', update);
         if (e.type === 'range' && (k === 'chat_width' || k === 'font_scale')) {
-          for (const event of ['touchend', 'mouseup']) capture(e, event, (evt) => evt.stopImmediatePropagation());
+          for (const event of ['touchend', 'mouseup'])
+            capture(e, event, (evt) => evt.stopImmediatePropagation());
         }
       }
     }
@@ -3257,7 +4099,8 @@ async function mount(styles) {
     }
     undo.push(() => {
       abort.abort();
-      if (a.changed) for (const changes of a.changed.values()) for (const restore of changes.reverse()) restore();
+      if (a.changed)
+        for (const changes of a.changed.values()) for (const restore of changes.reverse()) restore();
     });
   }
   let exiting = Promise.resolve();
@@ -3329,7 +4172,11 @@ async function mount(styles) {
         ? {
             name: r.name,
             id: 'sample',
-            theme: { ...samples.get(r.key.slice(2)), custom_css: samples.get(r.key.slice(2)).custom_css || '' },
+            previewNative: true,
+            theme: {
+              ...samples.get(r.key.slice(2)),
+              custom_css: samples.get(r.key.slice(2)).custom_css || '',
+            },
           }
         : asWork(r);
       const onlyCSS = !!x.script && (state.muted?.includes(x.id) || !state.trusted.includes(x.id));
@@ -3358,7 +4205,9 @@ async function mount(styles) {
       'keydown',
       (e) => {
         if (!trial || e.target?.matches?.('input,textarea,[contenteditable=true]')) return;
-        const act = { Escape: () => finish(false), ArrowLeft: () => step(-1), ArrowRight: () => step(1) }[e.key];
+        const act = { Escape: () => finish(false), ArrowLeft: () => step(-1), ArrowRight: () => step(1) }[
+          e.key
+        ];
         if (act) {
           e.stopImmediatePropagation();
           e.preventDefault();
@@ -3433,7 +4282,10 @@ async function mount(styles) {
     observer = new w.MutationObserver((events) => {
       const latest = node('custom-style'),
         replaced = latest !== base;
-      if (!replaced && !events.some((e) => e.target === root || e.target === base || e.target.parentNode === base))
+      if (
+        !replaced &&
+        !events.some((e) => e.target === root || e.target === base || e.target.parentNode === base)
+      )
         return;
       base = latest;
       if (!active) return;
@@ -3579,13 +4431,15 @@ async function mount(styles) {
     phase = '恢复上次作品';
     const current = get(state.selected);
     if (!current) await restoreNativeScript();
-    if (current && (state.onlyCSS || !current.script || state.trusted.includes(current.id))) {
+    if (current) {
       try {
-        await run(current, state.onlyCSS);
+        await run(current, state.onlyCSS || (current.script && !state.trusted.includes(current.id)));
       } catch (e) {
         report(Error(describe(phase, e)));
       }
     }
+    lastRead = currentKey();
+    watchBackground();
   } catch (e) {
     cleanup();
     report(Error(describe(phase, e)));
