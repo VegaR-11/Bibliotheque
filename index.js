@@ -256,7 +256,7 @@ async function mount(styles) {
     const n = x.series.others.length + 1;
     if (n > 1) await turn(x, (x.series.index + n + delta) % n);
   }
-  function openSeries(x) {
+  function openSeries(x, resume = null) {
     view(x.name);
     dialog.classList.add('catalog');
     const vs = volumes(x),
@@ -269,9 +269,9 @@ async function mount(styles) {
     btn(top, '共用背景', () => editBackground({ key: bookKey(x), name: x.name, x }, () => openSeries(x)));
     const line = add(main, 'div', 'continue');
     btn(line, '‹', () => turn(x, (idx + vs.length - 1) % vs.length)).setAttribute('aria-label', '上一册');
-    btn(line, (current ? '在读　' : '继续　') + x.theme.name, () => turn(x, idx), 'resume');
+    btn(line, (current ? '在读　' : '上次　') + x.theme.name, () => inspectVolume(x.theme), 'resume');
     btn(line, '›', () => turn(x, (idx + 1) % vs.length)).setAttribute('aria-label', '下一册');
-    let group = '',
+    let group = resume?.group || '',
       filters;
     const category = (t) => chisuGroups.get(t.name) || '其他';
     const kinds = [...new Set(vs.map(category))];
@@ -293,9 +293,14 @@ async function mount(styles) {
       find = add(main, 'input');
       find.type = 'search';
       find.placeholder = '按册名查找';
+      find.value = resume?.q || '';
       find.oninput = render;
     }
     const list = add(main, 'div', 'catalogList');
+    function inspectVolume(t) {
+      const saved = { group, q: find?.value, top: list.scrollTop, page: dialog.scrollTop };
+      leaf('v:' + x.id + ':' + t.name, () => openSeries(get(x.id), saved));
+    }
     function render() {
       list.replaceChildren();
       list.scrollTop = 0;
@@ -306,10 +311,9 @@ async function mount(styles) {
         const alias = cardOf('v:' + x.id + ':' + t.name).alias;
         if (find && ![t.name, alias].some((v) => v?.toLowerCase().includes(find.value.trim().toLowerCase())))
           return;
-        const holder = add(list, 'div', 'withTicket');
-        const b = btn(holder, '', () => turn(x, i), 'chapter');
-        b.setAttribute('aria-label', t.name);
-        b.setAttribute('aria-pressed', String(current && i === idx));
+        const holder = add(list, 'div', 'themeRow');
+        const b = btn(holder, '', () => inspectVolume(t), 'chapter');
+        b.ariaLabel = (alias || t.name) + ' · 查看详情';
         const sw = add(b, 'span', 'sample');
         sw.style.setProperty('--spine', tint(t));
         const label = add(sw, 'i', '', roman(i + 1));
@@ -327,8 +331,8 @@ async function mount(styles) {
           'chapterTitle',
           alias || (t.name.startsWith(x.name + '·') ? t.name.slice(x.name.length + 1) : t.name),
         );
-        add(b, 'span', 'chapterState', i === idx ? (current ? '在读' : '上次') : '›');
-        leafBtn(holder, 'v:' + x.id + ':' + t.name, () => openSeries(get(x.id)));
+        if (i === idx && !current) add(b, 'span', 'chapterState', '上次');
+        useButton(holder, alias || t.name, current && i === idx, () => turn(x, i));
       });
       if (!list.childElementCount) para('没有匹配的册名。', list);
     }
@@ -348,6 +352,10 @@ async function mount(styles) {
         },
         'primary',
       );
+    if (resume) {
+      list.scrollTop = resume.top;
+      dialog.scrollTop = resume.page;
+    }
   }
   function editSeries(old, initial = old, changed = false) {
     const draft = initial ? { ...single(initial) } : { id: uid(), name: '', version: '', script: null };
@@ -1872,9 +1880,23 @@ async function mount(styles) {
       const list = add(main, 'div', 'books' + (pins.length === 3 ? ' trio' : pins.length > 3 ? ' many' : ''));
       for (const [i, r] of pins.entries()) {
         const here = r.key === currentKey() || !!(cur && cur === r.x && r.whole);
-        const b = btn(list, '', () => activate(r), 'book' + (here ? ' current' : ''));
-        b.ariaLabel = r.name;
-        b.setAttribute('aria-pressed', String(here));
+        const collection = !!(r.g || r.whole);
+        const slot = add(list, 'div', 'book' + (here ? ' current' : ''));
+        const b = btn(
+          slot,
+          '',
+          () => {
+            if (collection) return activate(r);
+            const top = list.scrollTop;
+            leaf(r.key, () => {
+              quick();
+              const books = main.querySelector('.books');
+              if (books) books.scrollTop = top;
+            });
+          },
+          'bookFace',
+        );
+        b.ariaLabel = collection ? r.name : r.name + ' · 查看详情';
         const entries = r.g?.members.map((k) => index.get(k)?.t).filter(Boolean);
         const x =
           r.g && entries.length
@@ -1900,7 +1922,9 @@ async function mount(styles) {
               ? x.version
               : r.name,
         );
-        if (here) add(c, 'em', '', active?.onlyCSS ? '仅样式' : '在读');
+        if (collection && here) add(c, 'em', '', '在读');
+        if (collection) btn(slot, '展开', () => activate(r), 'openSet').ariaLabel = '展开 · ' + r.name;
+        else useButton(slot, r.name, here, () => activate(r));
       }
     }
     if (older.length && !state.migrated) btn(main, '接续旧书架', migrate, 'legacy');
@@ -1936,7 +1960,7 @@ async function mount(styles) {
     para(
       (helper()?.getScriptTrees
         ? '酒馆助手已连接 · 可从全局库选取停用的脚本'
-        : '独立运行 · 支持普通 JS 和仅样式') + '　／　1.0 β3',
+        : '独立运行 · 支持普通 JS 和仅样式') + '　／　1.0 β4',
     );
     if (!state.items.length)
       para('酒馆自带和已安装的主题都在「藏书目录」。在这里添加作品、创建丛书，或导入已有书架。');
@@ -2749,21 +2773,31 @@ async function mount(styles) {
     add(line, 'span', '', value);
     return line;
   }
-  function leafBtn(parent, k, back) {
-    const badge = btn(parent, '', () => leaf(k, back), 'ticket');
-    badge.ariaLabel = '详情 · ' + indexName(parent);
-    badge.title = '美化详情';
-    const card = cardOf(k);
-    if (
-      card.script ||
-      shared(k, 'script') ||
-      backgroundFor(k) ||
-      ((k.startsWith('b:') || k.startsWith('v:')) && get(k.split(':')[1])?.script)
-    )
-      badge.classList.add('inked');
-    function indexName(row) {
-      return row.querySelector('.chapterTitle')?.textContent || '美化';
-    }
+  function useButton(parent, name, current, use) {
+    if (current) return add(parent, 'span', 'usingNow', '在用');
+    let press;
+    const button = btn(parent, '启用', use, 'useTheme');
+    button.ariaLabel = '启用 · ' + name;
+    // Ignore clicks produced at the end of a long press or drag. Keyboard activation has detail 0.
+    button.onpointerdown = (e) => {
+      press = { x: e.clientX, y: e.clientY, start: e.timeStamp };
+    };
+    button.onpointermove = (e) => {
+      if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) press.dragged = true;
+    };
+    button.onpointercancel = () => {
+      press = null;
+    };
+    button.addEventListener(
+      'click',
+      (e) => {
+        if (e.detail && press && (press.dragged || e.timeStamp - press.start >= 480))
+          e.stopImmediatePropagation();
+        press = null;
+      },
+      true,
+    );
+    return button;
   }
   function leaf(k, back) {
     const r = indexBooks().get(k);
@@ -3358,7 +3392,7 @@ async function mount(styles) {
     function mark() {
       for (const b of list.querySelectorAll('[data-key]')) {
         const yes = chosen.has(b.dataset.key);
-        b.setAttribute('aria-pressed', String(yes));
+        if (editing) b.setAttribute('aria-pressed', String(yes));
         b.lastChild.textContent = editing ? (yes ? '✓' : '○') : b.dataset.state;
       }
       actionBar();
@@ -3412,7 +3446,7 @@ async function mount(styles) {
       }
       for (const [i, r] of visible.entries()) {
         let timer, x, y;
-        const holder = editing ? list : add(list, 'div', 'withTicket');
+        const holder = editing ? list : add(list, 'div', 'themeRow');
         const b = btn(
           holder,
           '',
@@ -3421,12 +3455,15 @@ async function mount(styles) {
               if (chosen.has(r.key)) chosen.delete(r.key);
               else chosen.add(r.key);
               mark();
-            } else return activate(r);
+            } else {
+              const saved = { q: search.value, top: list.scrollTop };
+              return leaf(r.key, () => catalogue(scope, false, null, saved));
+            }
           },
           'chapter',
         );
         b.dataset.key = r.key;
-        b.ariaLabel = r.name;
+        b.ariaLabel = editing ? r.name : r.name + ' · 查看详情';
         const sample = add(b, 'span', 'sample');
         sample.style.setProperty(
           '--spine',
@@ -3434,21 +3471,13 @@ async function mount(styles) {
         );
         add(sample, 'i', '', String(i + 1).padStart(2, '0'));
         add(b, 'span', 'chapterTitle', r.name);
-        b.dataset.state =
-          r.key === currentKey()
-            ? '在读'
-            : ds.favorites.includes(r.key)
-              ? '☆'
-              : r.native
-                ? '酒馆'
-                : r.i != null
-                  ? r.tag
-                  : '单册';
+        b.dataset.state = ds.favorites.includes(r.key) ? '☆' : r.i != null ? r.tag : '';
+        if (!editing && (scriptInfo(r).script || backgroundFor(r.key))) {
+          sample.classList.add('paired');
+          sample.title = '已关联脚本或背景';
+        }
         add(b, 'span', 'chapterState', b.dataset.state);
-        if (!editing)
-          leafBtn(holder, r.key, () =>
-            catalogue(scope, false, null, { q: search.value, top: list.scrollTop }),
-          );
+        if (!editing) useButton(holder, r.name, r.key === currentKey(), () => activate(r));
         b.oncontextmenu = (e) => e.preventDefault();
         b.onpointerdown = (e) => {
           if (editing || e.button) return;
@@ -3525,8 +3554,8 @@ async function mount(styles) {
     for (const [i, x] of state.items.entries()) {
       const here = cur === x;
       const s = add(main, 'section'),
-        pic = btn(s, '', () => (here ? close() : select(x)), 'mini');
-      pic.setAttribute('aria-label', '切换到' + x.name);
+        pic = btn(s, '', () => (x.series ? openSeries(x) : leaf(bookKey(x), () => home())), 'mini');
+      pic.ariaLabel = x.name + (x.series ? ' · 查看分册' : ' · 查看详情');
       cover(pic, x, i);
       const body = add(s, 'div', 'grow'),
         t = add(body, 'div', 'title');
@@ -3553,8 +3582,9 @@ async function mount(styles) {
         await pin([k], !pinned);
         home();
       });
-      if (x.script)
-        btn(a, here && active.onlyCSS ? '开启脚本' : '仅用样式', () => select(x, !(here && active.onlyCSS)));
+      if (!here) useButton(a, x.name, false, () => select(x));
+      else if (x.script && !extraScript(x))
+        btn(a, active.onlyCSS ? '开启脚本' : '仅用样式', () => select(x, !active.onlyCSS));
       btn(a, '导出', () => download(archive([x]), title(x)));
     }
     const f = add(main, 'footer');
@@ -4116,7 +4146,7 @@ async function mount(styles) {
         signal: ac.signal,
         cache: 'no-store',
       });
-      if (!res.ok) err('酒馆未返回主题，请直接点书名切换。');
+      if (!res.ok) err('酒馆未返回主题，请点书名右侧的「启用」切换。');
       const { themes } = await res.json();
       if (!Array.isArray(themes)) err('当前酒馆无法读取主题预览。');
       return new Map(themes.map((t) => [t.name, t]));
