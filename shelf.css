@@ -1536,3 +1536,148 @@ button:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Override the editor's narrow final label and text input reset in the review list. */
+label.checkline {
+  max-width: none;
+  margin: 0;
+}
+.suggest summary {
+  cursor: pointer;
+  font-size: 15px;
+}
+.suggest[open] summary {
+  color: var(--red);
+}
+.suggest + .suggest {
+  border-top: 1px solid #98754e40;
+}
+.suggest .checkline {
+  margin-left: 10px;
+  border-left: 1px solid #98754e45;
+  color: var(--type);
+  font-size: 14px;
+}
+.suggest[open] {
+  margin-bottom: 8px;
+}
+.checkline input[type='checkbox'],
+.suggest input[type='checkbox'] {
+  appearance: auto;
+  accent-color: var(--red);
+  margin: 0;
+  padding: 0;
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+}
+.checkline:has(input:not(:checked)) span {
+  opacity: 0.65;
+}
+
+dialog.naming {
+  width: min(480px, 95vw);
+}
+.naming main {
+  padding: 0 6% 18px;
+}
+.naming header {
+  min-height: 66px;
+  padding-top: 15px;
+}
+.naming .row {
+  gap: 12px;
+}
+.naming .row button {
+  white-space: nowrap;
+}
+.naming .nameHints:empty {
+  display: none;
+}
+.nameHints,
+.sourceTop {
+  display: flex;
+  align-items: center;
+  gap: 0 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--quiet);
+}
+.nameHints button {
+  color: var(--red);
+  text-decoration: underline;
+  text-decoration-color: #a9835660;
+  text-underline-offset: 5px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  padding-inline: 3px;
+}
+.nameSource {
+  border-block: 1px solid #a9835660;
+  margin: 5px 0 14px;
+  padding-bottom: 9px;
+}
+.sourceTop {
+  justify-content: space-between;
+}
+.sourceTop span:only-child {
+  line-height: 38px;
+}
+.sourceTop button {
+  font: 22px Georgia;
+  width: 40px;
+}
+.letters {
+  max-height: 132px;
+  overflow: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  justify-content: center;
+  gap: 3px 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.letters button {
+  min-width: 30px;
+  padding: 0 4px;
+  font-size: 17px;
+  white-space: pre;
+}
+.letters button[aria-pressed='true'] {
+  color: var(--red);
+  background: #9e663c1c;
+  box-shadow: inset 0 -2px var(--red);
+}
+.naming .groupSearch {
+  font-size: 15px;
+}
+.naming .nativeList {
+  max-height: clamp(140px, 90dvh - 455px, 315px);
+  margin: 0;
+}
+.naming .nativeList small {
+  color: var(--quiet);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.naming .error,
+.arrange .hits {
+  color: var(--red);
+  font-size: 13px;
+}
+.naming p:focus {
+  outline: 0;
+}
+@media (max-height: 620px) {
+  .naming header {
+    min-height: 42px;
+    padding: 6px 45px;
+  }
+  .naming header::after {
+    display: none;
+  }
+  .naming .letters {
+    max-height: 87px;
+  }
+}

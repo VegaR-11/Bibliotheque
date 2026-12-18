@@ -1831,7 +1831,7 @@ async function mount(styles) {
     para(
       (helper()?.getScriptTrees
         ? '酒馆助手已连接 · 可从全局库选取停用的脚本'
-        : '独立运行 · 支持普通 JS 和仅样式') + '　／　1.0 β',
+        : '独立运行 · 支持普通 JS 和仅样式') + '　／　1.0 β2',
     );
     if (!state.items.length)
       para('酒馆自带和已安装的主题都在「藏书目录」。在这里添加作品、创建丛书，或导入已有书架。');
@@ -2045,57 +2045,158 @@ async function mount(styles) {
   }
 
   // Collection suggestions operate on names only. Explicit membership takes priority.
-  function prefix(name) {
-    const s = name
+  // Match the wording, not the ornamental border. Keep original titles and group IDs untouched.
+  const fold = (s) =>
+    s
       .normalize('NFKC')
+      .replace(/[\u200b-\u200f\ufe0e\ufe0f\ufeff]/gu, '')
       .trim()
-      .replace(/^(?:UI|主题|美化|theme)\s*[:：\-·]\s*/i, '');
-    const a = s.match(/^[【「\[(《](.+?)[】」\])》]/)?.[1] || s.split(/\s*[-—·•|｜/:：_~]+\s*|\s{1,}/)[0];
-    const key = a.replace(/(?:v(?:er)?\s*)?\d+(?:\.\d+)+$/i, '').trim();
-    if (
-      key === s ||
-      key.length < 2 ||
-      /^(?:纯色|主题|美化|毛玻璃|浅色|深色|酒馆|theme|dark|light|ui|v?[\d.]+)$/i.test(key)
-    )
-      return '';
-    return key;
+      .toLowerCase();
+  const plainText = (s) => fold(s).replace(/[^\p{L}\p{N}]+/gu, '');
+  function titleIncludes(title, keyword) {
+    const key = plainText(keyword);
+    return fold(title).includes(fold(keyword)) || (key.length >= 2 && plainText(title).includes(key));
   }
-  function suggestions(rows) {
-    const map = new Map();
-    for (const r of rows) {
-      const name = prefix(r.name);
-      if (!name) continue;
-      const k = name.toLowerCase();
-      if (!map.has(k)) map.set(k, { name, rows: [] });
-      map.get(k).rows.push(r);
+  function seriesTerms(name) {
+    const title = name
+      .normalize('NFKC')
+      .replace(/[\u200b-\u200f\ufe0e\ufe0f\ufeff]/gu, '')
+      .replace(/(?:v(?:er(?:sion)?)?\s*\d+(?:\.\d+)*|\d+\.\d+(?:\.\d+)*)(?=$|[^\p{L}\p{N}])/giu, ' ')
+      .replace(/([a-zA-Z])([\p{Script=Han}])|([\p{Script=Han}])([a-zA-Z])/gu, '$1$3 $2$4');
+    const terms = [];
+    for (const m of title.matchAll(/(@\s*)?([\p{L}\p{N}]+)/gu)) {
+      const word = m[2],
+        key = fold(word);
+      if (
+        key.length < 2 ||
+        !/\p{L}/u.test(key) ||
+        /^(?:ui|theme[s]?|sillytavern|dark|light|lite|default|css|ver|by|美化|主题|酒馆|酒馆美化|美化主题|默认主题|纯色|毛玻璃|浅色|深色|暗色|亮色|白色|黑色|蓝色|粉色|夜色|粉棕|日间|夜间|日间版|夜间版|浅色版|深色版|透明|渐变|背景|无背景|手机|电脑|手机版|电脑版|通用|自用|新版|旧版|更新|测试版|修改版|作者|系列|合集|版本|第[一二三四五六七八九十\d]+版)$/iu.test(
+          key,
+        )
+      )
+        continue;
+      terms.push({ name: word, author: !!m[1], first: terms.length === 0 });
     }
-    // For names without punctuation, require an established prefix or three related names.
-    const plain = rows.filter((r) => !prefix(r.name));
-    const candidates = new Set([...map.keys(), ...desk().groups.map((g) => g.name.toLowerCase())]);
-    const counts = new Map(),
-      norm = (r) => r.name.normalize('NFKC').trim().toLowerCase();
-    for (const r of plain) {
-      const name = norm(r);
-      for (let n = 3; n < Math.min(name.length, 18); n++) {
-        const key = name.slice(0, n);
-        if (!/^[\p{L}]+$/u.test(key) || /^(?:dark|light|theme|默认主题|毛玻璃|酒馆美化)/.test(key)) continue;
-        counts.set(key, (counts.get(key) || 0) + 1);
+    return terms;
+  }
+  function rankedTerms(rows, groups) {
+    const known = new Map();
+    for (const group of groups) {
+      const k = plainText(group.name);
+      if (k.length >= 2) known.set(k, known.has(k) ? null : group.name);
+    }
+    const candidates = new Map();
+    function record(r, name, score, min) {
+      const k = fold(name);
+      let v = candidates.get(k);
+      if (!v) {
+        const existing = known.get(k);
+        v = { name: existing || name, existing: !!existing, score, min, rows: new Set() };
+        candidates.set(k, v);
+      }
+      v.rows.add(r);
+      v.score = Math.max(v.score, score);
+      v.min = Math.min(min, v.min);
+    }
+    for (const r of rows) {
+      for (const t of seriesTerms(r.name)) {
+        record(r, t.name, t.author ? 12 : t.first ? 27 : 25, 2);
+        if (t.author) continue;
+        // Attached Chinese names may share a stem without any separators.
+        const letters = Array.from(t.name);
+        for (let n = 2; n < Math.min(letters.length, 19); n++) {
+          for (const stem of [letters.slice(0, n).join(''), letters.slice(-n).join('')]) {
+            if (
+              !/^\p{Script=Han}+$/u.test(stem) ||
+              /^(?:酒馆|美化|默认|浅色|深色|毛玻璃|主题|手机版|电脑版|背景|渐变)/u.test(stem)
+            )
+              continue;
+            if (n === 2 && !known.get(stem) && stem[0] !== stem[1]) continue;
+            record(r, stem, 14, 3);
+          }
+        }
       }
     }
-    for (const [key, num] of counts) if (num >= 3) candidates.add(key);
-    const order = [...candidates].filter((k) => k.length >= 2).sort((a, b) => b.length - a.length);
-    for (const r of plain) {
-      const key = order.find((k) => norm(r).length > k.length && norm(r).startsWith(k));
-      if (!key) continue;
-      if (!map.has(key))
-        map.set(key, {
-          name: desk().groups.find((g) => g.name.toLowerCase() === key)?.name || r.name.slice(0, key.length),
-          rows: [],
-        });
-      map.get(key).rows.push(r);
-    }
-    return [...map.values()].filter((v) => v.rows.length > 1 || desk().groups.some((g) => g.name === v.name));
+    const rank = (v) =>
+      (v.existing ? 60 : 0) + v.score + Math.min(12, plainText(v.name).length) * 2 + Math.min(v.rows.size, 6);
+    return [...candidates.values()]
+      .filter((v) => v.rows.size >= (v.existing ? 1 : v.min))
+      .sort((a, b) => rank(b) - rank(a));
   }
+  function suggestions(rows) {
+    const assigned = new Set(),
+      result = [];
+    for (const candidate of rankedTerms(rows, desk().groups)) {
+      const members = [...candidate.rows].filter((r) => !assigned.has(r.key));
+      if (members.length < (candidate.existing ? 1 : candidate.min)) continue;
+      result.push({ name: candidate.name, rows: members });
+      for (const r of members) assigned.add(r.key);
+    }
+    return result;
+  }
+
+  // Selecting a range works with a thumb and does not depend on native text selection in a shadow root.
+  function titlePicker(body, selected, keyword, input) {
+    const names = unique(selected.map((r) => r.name));
+    const update = (value) => {
+      input.value = value.trim();
+      input.setCustomValidity('');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const hints = add(body, 'div', 'nameHints');
+    const shared = rankedTerms(selected, [])
+      .filter((v) => v.rows.size === selected.length)
+      .map((v) => v.name);
+    if (keyword && selected.every((r) => titleIncludes(r.name, keyword))) shared.unshift(keyword);
+    if (!shared.length && selected.length === 1) shared.push(...seriesTerms(names[0]).map((t) => t.name));
+    const words = unique(shared)
+      .filter((s) => s.length <= 24)
+      .filter(
+        (s, i, all) => !all.some((t, j) => i !== j && fold(t).includes(fold(s)) && (t.length > s.length || j < i)),
+      )
+      .slice(0, 4);
+    if (words.length) {
+      add(hints, 'span', '', selected.length > 1 ? '共同字样' : '取名');
+      for (const word of words) btn(hints, word, () => update(word));
+    }
+    const source = add(body, 'div', 'nameSource');
+    const top = add(source, 'div', 'sourceTop');
+    let page = 0,
+      anchor = null;
+    if (names.length > 1) btn(top, '‹', () => show(-1)).ariaLabel = '上一个书名';
+    const tip = add(top, 'span');
+    if (names.length > 1) btn(top, '›', () => show(1)).ariaLabel = '下一个书名';
+    const strip = add(source, 'div', 'letters');
+    const segmenter =
+      typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('zh', { granularity: 'grapheme' }) : null;
+    function show(delta) {
+      page = (page + delta + names.length) % names.length;
+      const title = names[page];
+      anchor = null;
+      strip.replaceChildren();
+      const chars = segmenter ? Array.from(segmenter.segment(title), (s) => s.segment) : Array.from(title);
+      const prompt = () => {
+        tip.textContent =
+          (names.length > 1 ? page + 1 + ' / ' + names.length + '　' : '') +
+          (anchor === null ? '点首尾两字取名' : '再点末字，截取书名');
+      };
+      prompt();
+      chars.forEach((c, i) => {
+        const b = btn(strip, c, () => {
+          const from = Math.min(anchor ?? i, i),
+            to = Math.max(anchor ?? i, i);
+          Array.from(strip.children).forEach((el, n) => (el.ariaPressed = String(n >= from && n <= to)));
+          update(chars.slice(from, to + 1).join(''));
+          anchor = anchor === null ? i : null;
+          prompt();
+        });
+        b.ariaLabel = c.trim() || '空格';
+      });
+      strip.scrollTop = 0;
+    }
+    show(0);
+  }
+
   function groupForm(g, done) {
     view(g ? '管理书目' : '新建书目');
     const input = add(main, 'input');
@@ -2182,7 +2283,7 @@ async function mount(styles) {
   }
   function propose(list, back) {
     view('整理建议');
-    para('按名称中的系列前缀归并。已手动整理的书目保持原样，展开可逐册勾选。');
+    para('按书名中的系列字样和署名查找，仅整理未归类的散册。展开可逐册勾选。');
     const decisions = [];
     for (const s of list) {
       const details = add(main, 'details', 'suggest'),
@@ -2253,6 +2354,7 @@ async function mount(styles) {
     const count = add(top, 'span', 'folioCount');
     const toggle = btn(top, '整理', () => {
       if (target) return catalogue('g:' + target.id);
+      if (!editing && scope === 'all' && !search.value.trim()) scope = 'loose';
       editing = !editing;
       chosen.clear();
       render();
@@ -2282,7 +2384,7 @@ async function mount(styles) {
         await pin([scope], !pinned);
         catalogue(scope);
       });
-      btn(tabs, '添加册目', () => catalogue('all', true, group));
+      btn(tabs, '添加册目', () => catalogue('loose', true, group));
     }
     const bar = add(main, 'div', 'arrange');
     const list = add(main, 'div', 'sheets');
@@ -2290,19 +2392,27 @@ async function mount(styles) {
     function redraw(k) {
       catalogue(k || scope);
     }
-    function addTo() {
-      const keys = [...chosen];
+    function addTo(keys = [...chosen]) {
       if (!keys.length) err('请先选择作品。');
-      const sheet = add(dialog.parentNode, 'dialog', 'choose');
+      const sheet = add(dialog.parentNode, 'dialog', 'choose naming');
+      sheet.onkeydown = (e) => e.stopPropagation();
       sheet.onclose = () => sheet.remove();
       const head = add(sheet, 'header');
       add(head, 'h1', '', '归入书目');
       btn(head, '', () => sheet.close(), 'close').ariaLabel = '关闭';
       const body = add(sheet, 'main');
-      para('已选 ' + keys.length + ' 册，原有分组保留。', body);
+      const info = para('已选 ' + keys.length + ' 册，原有分组保留。', body);
+      info.tabIndex = -1;
+      info.autofocus = true;
+      const selected = getRows(keys);
+      const query = search.value.trim();
       const line = row(body),
         input = add(line, 'input', 'grow');
       input.placeholder = '新书目名称';
+      input.autocomplete = 'off';
+      input.ariaLabel = '新书目名称';
+      if (query && selected.every((r) => titleIncludes(r.name, query))) input.value = query;
+      titlePicker(body, selected, query, input);
       const go = async (g) => {
         const name = input.value.trim();
         if (!g && (!name || ds.groups.some((h) => h.name === name))) {
@@ -2313,19 +2423,45 @@ async function mount(styles) {
         }
         if (g?.script && !w.confirm('加入后，组中的原生主题会关联「' + g.script.name + '」。继续吗？')) return;
         const target = g ? { ...g, members: unique([...g.members, ...keys]) } : { name, id: uid(), members: keys };
+        try {
+          await updateGroups(g ? ds.groups.map((h) => (h === g ? target : h)) : [...ds.groups, target]);
+        } catch (e) {
+          info.textContent = e.message;
+          info.classList.add('error');
+          sheet.scrollTop = 0;
+          return;
+        }
         sheet.close();
-        await updateGroups(g ? ds.groups.map((h) => (h === g ? target : h)) : [...ds.groups, target]);
         redraw('g:' + target.id);
       };
       btn(line, '新建并加入', () => go(), 'primary');
-      const menu = add(body, 'div', 'nativeList');
-      for (const g of ds.groups) btn(menu, g.name, () => go(g));
+      if (ds.groups.length) {
+        const filter = add(body, 'input', 'groupSearch');
+        filter.type = 'search';
+        filter.placeholder = '查找已有书目…';
+        filter.ariaLabel = '查找已有书目';
+        const menu = add(body, 'div', 'nativeList');
+        const draw = () => {
+          menu.replaceChildren();
+          for (const g of ds.groups.filter((g) => titleIncludes(g.name, filter.value.trim()))) {
+            const b = btn(menu, g.name, () => go(g));
+            add(b, 'small', '', getRows(g.members).length + ' 册　›');
+          }
+          if (!menu.childElementCount) para('没有匹配的书目。', menu);
+          menu.scrollTop = 0;
+        };
+        filter.oninput = draw;
+        draw();
+      }
       sheet.showModal();
     }
     function actionBar() {
       bar.replaceChildren();
       foot.replaceChildren();
       toggle.textContent = editing ? '完成' : '整理';
+      search.placeholder =
+        scope === 'loose' ? '按关键词查找未归类书名…' : group ? '在此书目中查找' : '查找书名、系列、作者…';
+      search.ariaLabel = search.placeholder;
       count.textContent = editing
         ? '已选 ' + chosen.size + ' 册'
         : (scope === 'all' && !search.value ? all.length : rows.length) + ' 册';
@@ -2335,6 +2471,7 @@ async function mount(styles) {
           for (const r of rows) allSelected ? chosen.delete(r.key) : chosen.add(r.key);
           mark();
         });
+        if (search.value.trim()) add(bar, 'span', 'hits', rows.length + ' 册匹配');
         btn(bar, '清空', () => {
           chosen.clear();
           mark();
@@ -2356,7 +2493,7 @@ async function mount(styles) {
           ).disabled = !keys.length;
           return;
         }
-        btn(foot, '归入书目', addTo, 'primary');
+        btn(foot, '归入书目', () => addTo(), 'primary');
         const fav = keys.length && keys.every((k) => ds.favorites.includes(k));
         btn(foot, fav ? '取消收藏' : '收藏', async () => {
           if (!keys.length) return;
@@ -2381,6 +2518,14 @@ async function mount(styles) {
           });
         for (const b of foot.children) b.disabled = !keys.length;
       } else {
+        if (scope === 'loose' && search.value.trim() && rows.length) {
+          btn(foot, '收录这 ' + rows.length + ' 册', () => addTo(rows.map((r) => r.key)), 'primary');
+          btn(foot, '逐册勾选', () => {
+            editing = true;
+            render();
+          });
+          return;
+        }
         if (!group) btn(foot, '＋ 书目', () => groupForm(null, (s) => redraw(s)));
         if (!group && proposals.length)
           btn(foot, '整理建议 ' + proposals.length, () => propose(proposals, () => catalogue()));
@@ -2404,7 +2549,7 @@ async function mount(styles) {
     }
     function render(reset = false) {
       const scroll = reset ? 0 : list.scrollTop;
-      const q = search.value.trim().toLowerCase();
+      const q = search.value.trim();
       const overview = scope === 'all' && !q && !editing;
       rows = group
         ? getRows(group.members)
@@ -2416,7 +2561,8 @@ async function mount(styles) {
               ? loose
               : all;
       if (target) rows = rows.filter((r) => !target.members.includes(r.key));
-      if (q)
+      if (q && scope === 'loose') rows = rows.filter((r) => titleIncludes(r.name, q));
+      else if (q)
         rows = rows.filter((r) =>
           [
             r.name,
@@ -2424,7 +2570,7 @@ async function mount(styles) {
             r.extra,
             r.i == null ? r.x?.theme?.name : null,
             ...ds.groups.filter((g) => g.members.includes(r.key)).map((g) => g.name),
-          ].some((s) => s?.toLowerCase().includes(q)),
+          ].some((s) => s && titleIncludes(s, q)),
         );
       const visible = overview ? loose : rows;
       list.replaceChildren();
@@ -2486,6 +2632,7 @@ async function mount(styles) {
           y = e.clientY;
           timer = setTimeout(() => {
             if (!b.isConnected || !dialog.open) return;
+            if (overview) scope = 'loose';
             editing = true;
             chosen.add(r.key);
             render();
@@ -2496,7 +2643,11 @@ async function mount(styles) {
         };
         b.onpointerup = b.onpointercancel = b.onpointerleave = () => clearTimeout(timer);
       }
-      if (!list.childElementCount) para('这里还没有匹配的册目。', list);
+      if (!list.childElementCount)
+        para(
+          scope === 'loose' ? '没有匹配的未归类散册。切到「全部」可查找已分组作品。' : '这里还没有匹配的册目。',
+          list,
+        );
       mark();
       list.scrollTop = scroll;
     }
