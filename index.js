@@ -36,7 +36,7 @@ function start() {
         b.textContent = '装帧架 1.0 · 迁移说明';
         b.onclick = () =>
           w.alert(
-            '旧版正在运行。请在旧架的「管理美化」导出全部作品，停用旧版装帧架并刷新酒馆。然后在新版里点「接续旧书架」或导入备份。旧脚本可以保留。',
+            '旧版脚本正在运行。请在旧版「管理美化」导出全部内容，再停用旧版脚本并刷新酒馆。在新版「设置」里迁移旧版数据，或从首页导入备份。',
           );
         d.querySelector('#extensions_settings')?.prepend(b);
         return;
@@ -161,7 +161,7 @@ async function mount(styles) {
       g.index < 0 ||
       g.index > g.others.length
     )
-      err('丛书目录不完整。');
+      err('系列数据不完整。');
     const seen = new Set();
     for (const t of volumes(x)) {
       if (
@@ -170,8 +170,8 @@ async function mount(styles) {
         typeof t.custom_css !== 'string' ||
         !t.custom_css.trim()
       )
-        err('每册都需要名称和主题样式。');
-      if (seen.has(t.name.trim())) err('册名重复：' + t.name);
+        err('每款美化都需要名称和样式。');
+      if (seen.has(t.name.trim())) err('美化名称重复：' + t.name);
       seen.add(t.name.trim());
       if (isProof(x) && !isChisu(t.custom_css)) err('「' + t.name + '」缺少尺素主题标记，无法配合校样。');
     }
@@ -239,7 +239,7 @@ async function mount(styles) {
     const band = add(book, 'span', 'band');
     add(band, 'span', 'seal', '藏');
     add(band, 'b', '', x.name);
-    add(band, 'small', '', x.series.author || '丛书');
+    add(band, 'small', '', x.series.author || '系列');
     if (current) add(book, 'span', 'mark');
   }
   async function turn(x, index) {
@@ -263,14 +263,25 @@ async function mount(styles) {
       current = x.id === active?.id,
       idx = x.series.index;
     const top = add(main, 'div', 'row tools');
-    btn(top, '‹ 书架', quick);
-    add(top, 'span', 'folioCount', (x.series.author ? x.series.author + '　·　' : '') + vs.length + ' 册');
-    btn(top, '管理丛书', () => editSeries(x));
-    btn(top, '共用背景', () => editBackground({ key: bookKey(x), name: x.name, x }, () => openSeries(x)));
+    const fromList = resume?.fromList || false;
+    btn(top, fromList ? '‹ 全部美化' : '‹ 首页', fromList ? () => catalogue() : quick);
+    add(top, 'span', 'folioCount', (x.series.author ? x.series.author + '　·　' : '') + vs.length + ' 款');
+    const options = add(main, 'div', 'seriesActions');
+    btn(options, '管理系列', () => editSeries(x));
+    const seriesPinned = desk().pins.includes(bookKey(x));
+    btn(options, seriesPinned ? '从首页移除' : '固定到首页', async () => {
+      await pin([bookKey(x)], !seriesPinned);
+      openSeries(x, { fromList, group, q: find?.value, top: list.scrollTop, page: dialog.scrollTop });
+    });
+    btn(options, '共用背景', () =>
+      editBackground({ key: bookKey(x), name: x.name, x }, () =>
+        openSeries(x, { fromList, group, q: find?.value, top: list.scrollTop, page: dialog.scrollTop }),
+      ),
+    );
     const line = add(main, 'div', 'continue');
-    btn(line, '‹', () => turn(x, (idx + vs.length - 1) % vs.length)).setAttribute('aria-label', '上一册');
-    btn(line, (current ? '在读　' : '上次　') + x.theme.name, () => inspectVolume(x.theme), 'resume');
-    btn(line, '›', () => turn(x, (idx + 1) % vs.length)).setAttribute('aria-label', '下一册');
+    btn(line, '‹', () => turn(x, (idx + vs.length - 1) % vs.length)).setAttribute('aria-label', '上一款');
+    btn(line, (current ? '在用　' : '上次　') + x.theme.name, () => inspectVolume(x.theme), 'resume');
+    btn(line, '›', () => turn(x, (idx + 1) % vs.length)).setAttribute('aria-label', '下一款');
     let group = resume?.group || '',
       filters;
     const category = (t) => chisuGroups.get(t.name) || '其他';
@@ -285,20 +296,20 @@ async function mount(styles) {
         });
         b.dataset.group = key;
         b.title =
-          (key || '全部') + ' · ' + (key ? vs.filter((t) => category(t) === key).length : vs.length) + ' 册';
+          (key || '全部') + ' · ' + (key ? vs.filter((t) => category(t) === key).length : vs.length) + ' 款';
       }
     }
     let find;
     if (vs.length > 6) {
       find = add(main, 'input');
       find.type = 'search';
-      find.placeholder = '按册名查找';
+      find.placeholder = '按美化名称查找';
       find.value = resume?.q || '';
       find.oninput = render;
     }
     const list = add(main, 'div', 'catalogList');
     function inspectVolume(t) {
-      const saved = { group, q: find?.value, top: list.scrollTop, page: dialog.scrollTop };
+      const saved = { group, fromList, q: find?.value, top: list.scrollTop, page: dialog.scrollTop };
       leaf('v:' + x.id + ':' + t.name, () => openSeries(get(x.id), saved));
     }
     function render() {
@@ -334,27 +345,27 @@ async function mount(styles) {
         if (i === idx && !current) add(b, 'span', 'chapterState', '上次');
         useButton(holder, alias || t.name, current && i === idx, () => turn(x, i));
       });
-      if (!list.childElementCount) para('没有匹配的册名。', list);
+      if (!list.childElementCount) para('没有匹配的美化名称。', list);
     }
     render();
     const f = add(main, 'footer');
-    add(f, 'span', 'grow', x.script?.name || '仅样式');
+    add(f, 'span', 'grow', x.script?.name || '不启用脚本');
     if (x.script)
       btn(
         f,
-        state.muted?.includes(x.id) ? '开启共用脚本' : '关闭共用脚本',
+        state.muted?.includes(x.id) ? '启用共用脚本' : '暂停共用脚本',
         async () => {
           if (current) return select(x, !active.onlyCSS);
           const muted = (state.muted || []).filter((i) => i !== x.id);
           if (!state.muted?.includes(x.id)) muted.push(x.id);
           await commit({ ...state, muted });
-          openSeries(x);
+          openSeries(x, { fromList, group, q: find?.value, top: list.scrollTop, page: dialog.scrollTop });
         },
         'primary',
       );
     if (resume) {
-      list.scrollTop = resume.top;
-      dialog.scrollTop = resume.page;
+      list.scrollTop = resume.top || 0;
+      dialog.scrollTop = resume.page || 0;
     }
   }
   function editSeries(old, initial = old, changed = false) {
@@ -366,10 +377,10 @@ async function mount(styles) {
       dirty = true;
     };
     function render(msg = '') {
-      view(old ? '管理丛书' : '新建丛书');
+      view(old ? '管理系列' : '新建系列');
       dirty = changed;
       const bar = add(main, 'div', 'row tools');
-      btn(bar, '‹ 管理美化', () => {
+      btn(bar, '‹ 已导入的美化', () => {
         if (!dirty || w.confirm('放弃本次未保存的修改？')) home();
       });
       btn(bar, '批量导入', () => pick(accept, true), 'primary').setAttribute('aria-label', '批量导入');
@@ -384,10 +395,10 @@ async function mount(styles) {
         };
         return input;
       }
-      field(names, '丛书名', draft.name, (v) => (draft.name = v));
+      field(names, '系列名称', draft.name, (v) => (draft.name = v));
       field(names, '作者', author, (v) => (author = v));
       field(names, '版本', draft.version, (v) => (draft.version = v));
-      para('可多选主题 JSON、CSS 和一份共用脚本，也可导入 ZIP。每册只需保留一份主题。');
+      para('可以多选主题 JSON 或 CSS，另加一份共用脚本。也支持 ZIP。');
       const tools = row();
       btn(tools, '粘贴主题', () => textEditor(-1));
       btn(tools, draft.script ? '替换共用脚本' : '添加共用脚本', () => pick(accept, true));
@@ -431,17 +442,17 @@ async function mount(styles) {
           'danger',
         );
       });
-      if (!list.length) para('还没有分册。点「批量导入」或「粘贴主题」添加。', container);
+      if (!list.length) para('还没有添加美化。点「批量导入」或「粘贴主题」添加。', container);
       const bottom = add(main, 'footer');
       btn(
         bottom,
-        old?.id === state.selected ? '保存并应用' : '保存丛书',
+        old?.id === state.selected ? '保存并应用' : '保存系列',
         async () => {
-          if (!list.length) err('请至少添加一册。');
+          if (!list.length) err('请至少添加一款美化。');
           draft.name = draft.name.trim();
           draft.version = draft.version.trim();
           if (state.items.some((y) => y.name === draft.name && y.id !== draft.id))
-            err('已有同名作品，请更换丛书名。');
+            err('已有同名美化，请更换系列名称。');
           await merge([validate(bindVolumes(draft, list, idx, author.trim()))]);
         },
         'primary',
@@ -450,9 +461,9 @@ async function mount(styles) {
       if (old)
         btn(
           bottom,
-          '删除丛书',
+          '删除系列',
           async () => {
-            if (!w.confirm('删除「' + old.name + '」内全部分册、共用脚本和上一版？')) return;
+            if (!w.confirm('删除「' + old.name + '」内全部美化、共用脚本和上一版？')) return;
             const off = state.selected === old.id;
             await commit(
               {
@@ -480,12 +491,12 @@ async function mount(styles) {
     }
     function accept(data) {
       if (data.items) {
-        if (old) err('请从「管理美化 → 导入备份」核对丛书包。');
+        if (old) err('请回首页点「导入美化」选择系列文件。');
         return packPreview(data);
       }
       const incoming = data.themes || [],
         dupes = incoming.filter((t) => list.some((s) => s.name === t.name));
-      if (dupes.length && !w.confirm('替换同名分册？\n' + dupes.map((t) => t.name).join('、'))) return;
+      if (dupes.length && !w.confirm('替换同名美化？\n' + dupes.map((t) => t.name).join('、'))) return;
       const next = list.slice();
       for (const t of incoming) {
         const i = next.findIndex((s) => s.name === t.name);
@@ -499,17 +510,17 @@ async function mount(styles) {
         if (v) draft.version = v[0];
       }
       if (!draft.name && list.length && list.every((t) => isChisu(t.custom_css))) draft.name = '尺素';
-      redraw('已读入 ' + incoming.length + ' 册' + (data.script ? '和一份共用脚本' : '') + '，核对后保存。');
+      redraw('已读入 ' + incoming.length + ' 款' + (data.script ? '和一份共用脚本' : '') + '，核对后保存。');
     }
     function textEditor(i) {
       const script = i === null,
         t = script ? draft.script : list[i],
         key = script ? 'content' : 'custom_css';
       const backDirty = dirty;
-      view(script ? '共用脚本' : '编辑分册');
+      view(script ? '共用脚本' : '编辑美化');
       dirty = true;
       const input = add(main, 'input');
-      input.placeholder = script ? '脚本名' : '册名';
+      input.placeholder = script ? '脚本名' : '美化名称';
       input.value = t?.name || '';
       const ta = add(main, 'textarea');
       ta.spellcheck = false;
@@ -518,7 +529,7 @@ async function mount(styles) {
       const bar = row();
       btn(
         bar,
-        '放入丛书',
+        '放入系列',
         () => {
           const raw = ta.value,
             parsed = raw.trim().startsWith('{') ? parse(raw) : null;
@@ -529,7 +540,7 @@ async function mount(styles) {
           if (script) draft.script = value;
           else if (i < 0) list.push(value);
           else list[i] = value;
-          redraw('已放入草稿，记得保存丛书。');
+          redraw('已放入草稿，记得保存系列。');
         },
         'primary',
       );
@@ -602,7 +613,7 @@ async function mount(styles) {
         child.chisuAccount = 'local';
     } catch {}
     const ad = (a, b) => {
-      if (!source.includes(a)) err('校样的接口已变化，请更新装帧架或只开样式。');
+      if (!source.includes(a)) err('校样的接口已变化，请更新装帧架或关闭脚本。');
       source = source.replace(a, () => b);
     };
     if (!x.native) ad("const target=query('#custom-style');", "const target=query('#binding-shelf-style');");
@@ -615,7 +626,7 @@ async function mount(styles) {
     ad(
       'position();page();',
       `position();page();
- const choose=document.createElement('button');choose.textContent='换册';choose.id='cs-shelf';choose.style.cssText='color:var(--p2);padding:0 4px;white-space:nowrap';choose.onclick=e=>{e.stopPropagation();show(false);window.shelfTurn(0)};q('footer').insertBefore(choose,q('#done'));
+ const choose=document.createElement('button');choose.textContent='切换';choose.id='cs-shelf';choose.style.cssText='color:var(--p2);padding:0 4px;white-space:nowrap';choose.onclick=e=>{e.stopPropagation();show(false);window.shelfTurn(0)};q('footer').insertBefore(choose,q('#done'));
  for(const b of q('footer').querySelectorAll('button'))b.style.paddingInline='3px';`,
     );
     ad(
@@ -659,7 +670,7 @@ async function mount(styles) {
       a.undo.push(...keep);
     }
     a.child.refreshVolume();
-    if (!node('cs-proof')) err('校样未能识别此册。');
+    if (!node('cs-proof')) err('校样未能识别这款美化。');
     return true;
   }
   let libraryAccount;
@@ -715,7 +726,7 @@ async function mount(styles) {
             };
             tx.onabort = () => {
               previous.close();
-              no(tx.error || Error('读取旧书架失败'));
+              no(tx.error || Error('无法读取旧版数据'));
             };
           } catch (e) {
             previous.close();
@@ -734,16 +745,16 @@ async function mount(styles) {
   function showEarlier() {
     if (!older.length) return;
     const actions = row();
-    btn(actions, '找回旧书架', () => {
-      view('找回旧书架');
-      btn(main, '‹ 管理美化', () => home(), 'link');
-      para('旧脚本留下的本机记录。可先导出备份，核对后再合并。');
+    btn(actions, '查看或导出旧版数据', () => {
+      view('旧版数据');
+      btn(main, '‹ 设置', settings, 'link');
+      para('这是旧版脚本保存在本机的数据。可以先导出，再核对要合并的美化。');
       for (const [i, entry] of older.entries()) {
         const s = row();
-        add(s, 'span', 'grow', '旧书架 ' + (i + 1) + ' · ' + entry.name.slice(-6));
+        add(s, 'span', 'grow', '旧版数据 ' + (i + 1) + ' · ' + entry.name.slice(-6));
         const read = async () => inspect(await readEarlier(entry.name, true));
-        btn(s, '导出', async () => download(archive((await read()).items), '旧书架-' + (i + 1)));
-        btn(s, '核对作品', async () => preview(archive((await read()).items).items));
+        btn(s, '导出', async () => download(archive((await read()).items), '旧版数据-' + (i + 1)));
+        btn(s, '核对美化', async () => preview(archive((await read()).items).items));
       }
     });
   }
@@ -752,7 +763,7 @@ async function mount(styles) {
     backupKey,
     backupRev,
     recovered,
-    phase = '准备书架',
+    phase = '准备加载数据',
     fault = '';
   const modeName = () => (mode === 'main' ? '装帧架' : mode === 'backup' ? '装帧架 · 备用' : '装帧架 · 临时');
   function describe(where, e) {
@@ -768,7 +779,7 @@ async function mount(styles) {
       !Array.isArray(s.trusted) ||
       s.items.some((x) => !x?.id || typeof x.theme?.custom_css !== 'string' || typeof x.name !== 'string')
     )
-      err('书架记录不完整，已保留原数据。');
+      err('插件数据不完整，已保留原数据。');
     return s;
   }
   const packItem = (x) => x,
@@ -789,7 +800,7 @@ async function mount(styles) {
     try {
       before = readBackup();
     } catch {
-      err('备用书架读取失败，未覆盖。请先导出当前作品。');
+      err('未能读取备用数据，原记录已保留。请先备份插件数据。');
     }
     if (before?.rev !== backupRev) err('其他标签页已保存，请刷新酒馆再试。');
     next.rev = uid();
@@ -801,10 +812,10 @@ async function mount(styles) {
       if (!before) {
         mode = 'temporary';
         signalSave(modeName(), true);
-        w.toastr?.warning('本次只在当前页面生效。请从「管理美化」导出作品后再刷新。', '装帧架 · 临时');
+        w.toastr?.warning('当前改动只能临时保存。刷新前请到「设置」备份插件数据。', '装帧架 · 临时');
         return next;
       }
-      err('备用空间不足，之前的记录未覆盖。请导出作品备份。');
+      err('备用空间不足，原记录已保留。请到「设置」备份插件数据。');
     }
   }
   async function transact(next) {
@@ -835,13 +846,13 @@ async function mount(styles) {
     backupKey = 'bindingShelf.backup.library1.' + account;
     for (let i = 0; i < 2; i++) {
       try {
-        phase = '打开本机书架';
+        phase = '打开本机数据';
         db = await timed(database(name), 3500, (x) => x.close());
         if (disposed) {
           db.close();
           return;
         }
-        phase = '读取作品';
+        phase = '读取美化';
         const saved = await timed(primary(), 4500);
         if (disposed) {
           db.close();
@@ -877,7 +888,7 @@ async function mount(styles) {
     try {
       await findEarlier(name);
     } catch (e) {
-      fault = describe('读取旧脚本书架', e);
+      fault = describe('读取旧版数据', e);
     }
     if (disposed) return;
     if (!state.rev && spare) {
@@ -888,7 +899,7 @@ async function mount(styles) {
         state = copy;
         recovered = null;
       } catch (e) {
-        fault = describe('恢复备用书架', e);
+        fault = describe('恢复备用数据', e);
         mode = 'backup';
         backupRev = spare.rev;
         state = spare;
@@ -898,12 +909,12 @@ async function mount(styles) {
       }
     }
     if (disposed) return;
-    phase = '读取装帧偏好';
+    phase = '读取美化设置';
     try {
       await timed(readRescue(), 2200);
     } catch (e) {
       fault = describe(phase, e);
-      w.toastr?.warning('备用偏好暂时读不到，仍可使用原装帧设置。', '装帧架');
+      w.toastr?.warning('备用偏好暂时读不到，仍可使用原美化设置。', '装帧架');
     }
   }
   function statusNote() {
@@ -911,23 +922,23 @@ async function mount(styles) {
     if (mode !== 'main') {
       para(
         mode === 'backup'
-          ? '正在使用本机备用书架。原书架暂时无法读取，未被覆盖。刷新时会重试。'
-          : '正在使用临时书架。请在刷新前导出作品。',
+          ? '暂时无法读取原数据，现用本机备用数据。原数据已保留，刷新后会重试。'
+          : '当前改动只能临时保存。请在刷新前备份插件数据。',
       );
       if (fault) para(fault);
     } else if (recovered) {
       const options = row();
-      btn(options, '导出备用书架', () => download(archive(recovered.items), '装帧架-备用作品'));
-      btn(options, '核对备用作品', () => preview(recovered.items));
-      para('原书架已恢复。备用作品单独保留，确认合并才会替换同名版本。');
+      btn(options, '导出备用美化', () => download(archive(recovered.items), '装帧架-备用美化'));
+      btn(options, '核对备用美化', () => preview(recovered.items));
+      para('已恢复原数据。备用美化仍单独保存，确认合并后才会替换同名版本。');
     } else if (fault) para(fault);
   }
   function showStatus() {
     signalSave(modeName());
-    if (older.length && !state.rev) w.toastr?.info('可到「接续旧书架」查看之前的作品。', '装帧架');
+    if (older.length && !state.rev) w.toastr?.info('发现旧版数据，可到「设置」迁移。', '装帧架');
     if (mode === 'temporary')
-      w.toastr?.warning('书架暂时无法读写，刷新前请导出作品。详情见「管理美化」。', '装帧架 · 临时');
-    if (mode === 'backup') w.toastr?.warning('原书架暂时读不到，已打开备用书架。原数据未覆盖。', '装帧架');
+      w.toastr?.warning('暂时无法保存。刷新前请到「设置」备份插件数据。', '装帧架 · 临时');
+    if (mode === 'backup') w.toastr?.warning('已打开备用数据，原数据已保留。', '装帧架');
   }
   const pageTurns = new WeakSet();
   function restoreIndex(s) {
@@ -976,7 +987,7 @@ async function mount(styles) {
       };
       tx.oncomplete = () => {
         if (!next && !q.result && library.result !== undefined)
-          return no(Error('书架目录不完整，已保留作品记录。'));
+          return no(Error('插件数据不完整，原记录已保留。'));
         ok(
           next ||
             restoreIndex(q.result && { ...q.result, items: library.result, art: art.result || q.result.art }),
@@ -1007,7 +1018,7 @@ async function mount(styles) {
         }
   }
   function helperButton(parent, accept) {
-    const b = btn(parent, '从助手选', () => {
+    const b = btn(parent, '从酒馆助手选', () => {
       if (!helper()?.getScriptTrees) err('酒馆助手未就绪。仍可导入普通 JS 或脚本 JSON。');
       const options = globalScripts().filter((s) => !legacy(s));
       const sheet = add(dialog.parentNode, 'dialog', 'choose');
@@ -1052,9 +1063,9 @@ async function mount(styles) {
         s.content,
       )
     )
-      err('这份脚本可能需要酒馆助手。请启用助手，或选择仅样式。');
+      err('这份脚本可能需要酒馆助手。请启用助手，或选择不启用脚本。');
     if (globalScripts().some((e) => e.running && (e.content === s.content || (s.id && s.id === e.id))))
-      err('这份脚本已在酒馆助手启用。请先停用那一份，或选择仅样式。');
+      err('这份脚本已在酒馆助手启用。请先停用那一份，或选择不启用脚本。');
   }
   async function attachScript(a, x) {
     const frame = el('iframe');
@@ -1193,7 +1204,7 @@ async function mount(styles) {
   }
   async function chooseNative(k) {
     const opt = nativeOptions().find((o) => 'n:' + o.value === k);
-    if (!opt) err('酒馆主题列表有变化，请重新打开书库。');
+    if (!opt) err('酒馆主题列表有变化，请重新打开「全部美化」。');
     switching = true;
     try {
       if (active) await select(null);
@@ -1561,7 +1572,7 @@ async function mount(styles) {
         result.themes.push(obj);
         continue;
       }
-      if (result[k]) err(multi ? '请只选一份共用脚本。' : '多份主题请从「新建丛书」批量导入。');
+      if (result[k]) err(multi ? '请只选一份共用脚本。' : '多份主题请从「新建系列」批量导入。');
       result[k] = obj;
     }
     return result;
@@ -1607,7 +1618,7 @@ async function mount(styles) {
     return add(p, 'p', '', s);
   }
   function view(t) {
-    dialog.classList.remove('quick', 'catalog', 'fullSet', 'library', 'organize', 'leaf');
+    dialog.classList.remove('quick', 'catalog', 'fullSet', 'library', 'organize', 'leaf', 'preferences');
     dirty = false;
     heading.textContent = t;
     dialog.scrollTop = 0;
@@ -1694,10 +1705,10 @@ async function mount(styles) {
   function bindMenu(kind, a) {
     const room = d.querySelector(kind === 'af' ? '#af-room' : '#pp-dialog');
     if (!room || !kind) return;
-    const launch = el('button', '', '换书');
+    const launch = el('button', '', '美化');
     launch.type = 'button';
     launch.dataset.shelfLink = '';
-    launch.title = '换书 · 打开装帧架';
+    launch.title = '打开装帧架';
     launch.onclick = (e) => {
       e.stopPropagation();
       if (trial) return;
@@ -1801,7 +1812,7 @@ async function mount(styles) {
         x,
         t: x.theme,
         whole: !!x.series,
-        tag: x.series ? x.series.author || '丛书' : x.version || '单册',
+        tag: x.series ? x.series.author || '系列' : x.version || '美化',
       });
       if (x.series)
         volumes(x).forEach((t, i) =>
@@ -1818,7 +1829,7 @@ async function mount(styles) {
     }
     for (const o of nativeOptions())
       insert({ key: 'n:' + o.value, name: o.textContent, native: true, t: { name: o.value }, tag: '酒馆' });
-    for (const g of desk().groups) insert({ key: 'g:' + g.id, name: g.name, g, tag: '书目' });
+    for (const g of desk().groups) insert({ key: 'g:' + g.id, name: g.name, g, tag: '分组' });
     return index;
   }
   function asWork(r) {
@@ -1870,12 +1881,12 @@ async function mount(styles) {
     const count = [...index.values()].filter((r) => !r.whole && !r.g).length;
     if (!pins.length) {
       const plate = btn(main, '', () => catalogue(), 'plate');
-      plate.ariaLabel = '打开藏书目录';
+      plate.ariaLabel = '打开全部美化';
       add(plate, 'span', 'plate-top', 'EX   LIBRIS');
       add(plate, 'span', 'rosette', '❦');
-      add(plate, 'strong', '', '藏 书 目 录');
-      add(plate, 'span', 'plate-line', '卷  一　 ·　' + count + ' 册');
-      add(main, 'div', 'invitation', '长按目录中的书名，把喜欢的几册摆上书架。');
+      add(plate, 'strong', '', '全 部 美 化');
+      add(plate, 'span', 'plate-line', '共 ' + count + ' 款');
+      add(main, 'div', 'invitation', '点名称看详情，点「启用」切换美化。');
     } else {
       const list = add(main, 'div', 'books' + (pins.length === 3 ? ' trio' : pins.length > 3 ? ' many' : ''));
       for (const [i, r] of pins.entries()) {
@@ -1900,7 +1911,7 @@ async function mount(styles) {
         const entries = r.g?.members.map((k) => index.get(k)?.t).filter(Boolean);
         const x =
           r.g && entries.length
-            ? bindVolumes({ name: r.name }, entries, 0, '书目')
+            ? bindVolumes({ name: r.name }, entries, 0, '分组')
             : r.i != null || !r.x
               ? { name: r.name, theme: { custom_css: '' } }
               : r.x;
@@ -1917,17 +1928,16 @@ async function mount(styles) {
           'span',
           'caption',
           x.series
-            ? (r.g ? '书目' : '丛书') + ' · ' + (x.series.others.length + 1) + ' 册'
+            ? (r.g ? '分组' : '系列') + ' · ' + (x.series.others.length + 1) + ' 款'
             : r.x && known(x)
               ? x.version
               : r.name,
         );
-        if (collection && here) add(c, 'em', '', '在读');
+        if (collection && here) add(c, 'em', '', '在用');
         if (collection) btn(slot, '展开', () => activate(r), 'openSet').ariaLabel = '展开 · ' + r.name;
         else useButton(slot, r.name, here, () => activate(r));
       }
     }
-    if (older.length && !state.migrated) btn(main, '接续旧书架', migrate, 'legacy');
     if (cur?.series) {
       const tr = add(main, 'div', 'turnRow');
       btn(tr, '‹', () => flip(-1));
@@ -1935,36 +1945,50 @@ async function mount(styles) {
       btn(tr, '›', () => flip(1));
     }
     const a = add(main, 'footer', 'controls');
-    btn(a, '藏书目录 · ' + count, () => catalogue(), 'primary');
-    btn(a, '管理美化', () => home(), 'link');
+    btn(a, '全部美化 · ' + count, () => catalogue(), 'primary');
+    btn(a, '导入美化', choosePack, 'link');
     const links = add(main, 'div', 'readingNav');
     if (index.has(currentKey())) btn(links, '当前美化', () => leaf(currentKey(), quick));
-    btn(links, '借阅报告', () => reportPage());
-    if (cur?.script && !extraScript(cur))
-      btn(a, active.onlyCSS ? '开启脚本' : '关闭脚本', () => select(cur, !active.onlyCSS), 'link');
-    if (cur) btn(a, '恢复原外观', () => select(null), 'link');
-    else btn(a, '导入作品', choosePack, 'link');
+    btn(links, '使用报告', () => reportPage());
+    btn(links, '设置', settings);
+    if (cur) {
+      const actions = add(main, 'div', 'readingNav currentActions');
+      if (cur.script && !extraScript(cur))
+        btn(actions, active.onlyCSS ? '启用脚本' : '暂停脚本', () => select(cur, !active.onlyCSS));
+      btn(actions, '恢复原外观', () => select(null));
+    }
     showButtons(main);
   }
-  function manageTools() {
-    const tools = row();
-    btn(tools, '藏书目录', () => catalogue());
-    btn(tools, '陈列与书封', shelfEdit);
-    btn(tools, '借阅报告', () => reportPage());
-    btn(tools, desk().hidden ? '恢复原生菜单' : '收起原生菜单', async () => {
+  function settings() {
+    view('设置');
+    dialog.classList.add('leaf', 'preferences');
+    btn(main, '‹ 首页', quick, 'backLeaf');
+    leafRow(main, '首页布局与封面', '', shelfEdit);
+    leafRow(main, '管理已导入的美化', state.items.length + ' 项', () => home());
+    const nativeMenu = leafRow(main, '酒馆原生主题菜单', desk().hidden ? '已隐藏' : '已显示', async () => {
       await saveDesk({ hidden: !desk().hidden });
       syncPicker();
-      home();
+      settings();
     });
-    if (older.length && !state.migrated) btn(tools, '接续旧书架', migrate);
-    para(
-      (helper()?.getScriptTrees
-        ? '酒馆助手已连接 · 可从全局库选取停用的脚本'
-        : '独立运行 · 支持普通 JS 和仅样式') + '　／　1.0 β4',
+    nativeMenu.setAttribute('role', 'switch');
+    nativeMenu.setAttribute('aria-checked', String(!desk().hidden));
+    nativeMenu.ariaLabel = '显示酒馆原生主题菜单';
+    add(main, 'div', 'rubric', '数据与备份');
+    leafRow(main, '备份插件数据', '', backupAll);
+    leafRow(main, '恢复备份', '', () =>
+      pick((data) => {
+        if (!data.collection?.desk)
+          err('请选择「备份插件数据」或旧版「备份书库」导出的文件。美化包请从首页导入。');
+        return packPreview(data);
+      }),
     );
-    if (!state.items.length)
-      para('酒馆自带和已安装的主题都在「藏书目录」。在这里添加作品、创建丛书，或导入已有书架。');
+    if (older.length && !state.migrated) leafRow(main, '迁移旧版数据', '', migrate);
+    statusNote();
+    para('备份包含已导入的美化、脚本、分组和首页布局。酒馆原生主题和背景图片需另行保存。');
+    leafRow(main, '酒馆助手', helper()?.getScriptTrees ? '已连接' : '未连接');
+    leafRow(main, '当前版本', '1.0.0-beta.5');
   }
+
   let hiddenPicker;
   function restorePicker() {
     if (hiddenPicker) {
@@ -1981,9 +2005,9 @@ async function mount(styles) {
     }
   }
   function shelfEdit() {
-    view('陈列与书封');
-    btn(main, '‹ 书架', quick);
-    para('可调整顺序、选取书衣颜色，或从相册裁成竖版封面。');
+    view('首页布局与封面');
+    btn(main, '‹ 设置', settings);
+    para('在这里调整顺序、更换封面。从首页移除不会删除美化。');
     const idx = indexBooks();
     for (const [i, k] of desk().pins.entries()) {
       const r = idx.get(k);
@@ -2010,7 +2034,7 @@ async function mount(styles) {
       };
       const c = add(line, 'input', 'dye');
       c.type = 'color';
-      c.title = '书衣颜色';
+      c.title = '封面颜色';
       c.value = /^#[a-f0-9]{6}$/i.test(desk().covers[k]) ? desk().covers[k] : '#654539';
       c.onchange = () => guard(() => paint(c.value));
       btn(line, '选封面', () => {
@@ -2035,13 +2059,13 @@ async function mount(styles) {
           });
         f.click();
       });
-      if (desk().covers[k]) btn(line, '原封', () => paint(null));
-      btn(line, '下架', async () => {
+      if (desk().covers[k]) btn(line, '恢复默认封面', () => paint(null));
+      btn(line, '从首页移除', async () => {
         await pin([k], false);
         shelfEdit();
       });
     }
-    btn(main, '从目录上架', () => catalogue('all', true), 'primary');
+    btn(main, '选择要固定的美化', () => catalogue('all', true), 'primary');
   }
   function backupAll() {
     download(
@@ -2052,15 +2076,18 @@ async function mount(styles) {
         art: state.art,
         categories: state.categories,
       },
-      '装帧架-私人书库',
+      '装帧架-插件备份',
     );
   }
   function choosePack() {
     pick((data) => {
       if (data.items) return packPreview(data);
-      if (data.theme) return edit(null, derive(data), true);
-      err('请选择作品包、主题文件或备份。');
-    });
+      const { themes, script } = data;
+      if (!themes.length) err('单独绑定脚本请点美化名称，再选「配套脚本」。');
+      if (themes.length === 1) return edit(null, derive({ theme: themes[0], script }), true);
+      const draft = { ...derive({ script }), name: themes.every((t) => isChisu(t.custom_css)) ? '尺素' : '' };
+      editSeries(null, bindVolumes(draft, themes), true);
+    }, true);
   }
   function readDesk(ds) {
     const ids = (a) => unique((a || []).filter((x) => typeof x === 'string'));
@@ -2091,7 +2118,7 @@ async function mount(styles) {
   function packPreview(data) {
     const { items, collection: c } = data;
     if (!c) return preview(items);
-    view('核对私人书库');
+    view('恢复插件备份');
     const entries = items.map((x) => {
       const found = match(x);
       const line = add(main, 'label', 'checkline'),
@@ -2104,12 +2131,12 @@ async function mount(styles) {
         '',
         (found ? '替换　' : '新增　') +
           title(x) +
-          (x.series ? ' · ' + volumes(x).length + ' 册' : '') +
+          (x.series ? ' · ' + volumes(x).length + ' 款' : '') +
           (x.script ? '　含脚本' : ''),
       );
       return { input, x };
     });
-    if (items.some(match)) para('已有作品默认保留。勾选同名作品会替换你保存的版本。');
+    if (items.some(match)) para('勾选要导入的美化。同名美化默认保留，勾选后才会替换。');
     const extra = {};
     if (c.art) extra.art = Object.fromEntries(Object.entries(c.art).filter(([k, v]) => imageData(v)));
     if (c.categories)
@@ -2122,7 +2149,7 @@ async function mount(styles) {
       restore = add(l, 'input');
       restore.type = 'checkbox';
       restore.checked = !state.desk;
-      add(l, 'span', '', '恢复备份中的分组、绑定、收藏和书架顺序，替换当前整理记录。脚本需重新确认。');
+      add(l, 'span', '', '用备份中的分组、绑定、收藏和首页布局替换当前设置。脚本需要重新确认。');
     }
     const line = row();
     btn(
@@ -2153,7 +2180,7 @@ async function mount(styles) {
       !w.confirm(
         '复制旧版的 ' +
           s.items.length +
-          ' 件作品、分册选择与停用偏好？新库同名作品保留，旧库不改动。脚本需重新确认。',
+          ' 项美化和脚本开关设置？保留当前同名美化，旧版数据不变。脚本需要重新确认。',
       )
     )
       return;
@@ -2299,9 +2326,9 @@ async function mount(styles) {
     const top = add(source, 'div', 'sourceTop');
     let page = 0,
       anchor = null;
-    if (names.length > 1) btn(top, '‹', () => show(-1)).ariaLabel = '上一个书名';
+    if (names.length > 1) btn(top, '‹', () => show(-1)).ariaLabel = '上一个名称';
     const tip = add(top, 'span');
-    if (names.length > 1) btn(top, '›', () => show(1)).ariaLabel = '下一个书名';
+    if (names.length > 1) btn(top, '›', () => show(1)).ariaLabel = '下一个名称';
     const strip = add(source, 'div', 'letters');
     const segmenter =
       typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('zh', { granularity: 'grapheme' }) : null;
@@ -2314,7 +2341,7 @@ async function mount(styles) {
       const prompt = () => {
         tip.textContent =
           (names.length > 1 ? page + 1 + ' / ' + names.length + '　' : '') +
-          (anchor === null ? '点首尾两字取名' : '再点末字，截取书名');
+          (anchor === null ? '点首尾两字取名' : '再点末字取名');
       };
       prompt();
       chars.forEach((c, i) => {
@@ -2485,7 +2512,7 @@ async function mount(styles) {
     input.type = 'search';
     input.placeholder = '搜索酒馆背景';
     const grid = add(parent, 'div', 'bgGrid');
-    para('正在读取背景库…', grid);
+    para('正在用取背景库…', grid);
     listBackgrounds(true)
       .then((files) => {
         if (!grid.isConnected) return;
@@ -2518,7 +2545,7 @@ async function mount(styles) {
     const now = globalBG();
     const bind = btn(tools, '绑定当前背景', () => choose(now), 'primary');
     bind.disabled = !safeBG(now);
-    if (value !== undefined) btn(tools, inherited ? '恢复继承' : '解除绑定', () => choose(undefined));
+    if (value !== undefined) btn(tools, inherited ? '恢复共用背景' : '解除绑定', () => choose(undefined));
     if (inherited && value !== null) btn(tools, '仅用酒馆背景', () => choose(null));
     bgGrid(parent, choose);
   }
@@ -2657,7 +2684,7 @@ async function mount(styles) {
     return { count, peak, peakDate, streak, longest, top: rank(totals), pair: rank(pairs)[0] };
   }
   function reportPage(period = dateKey().slice(0, 7)) {
-    view('借 阅 报 告');
+    view('使用报告');
     dialog.classList.add('leaf');
     const monthly = period.length === 7,
       now = dateKey(),
@@ -2665,7 +2692,7 @@ async function mount(styles) {
     const idx = indexBooks(),
       titleOf = (k) => idx.get(k)?.name || (k.startsWith('n:') ? k.slice(2) : '已移除的美化');
     const bar = add(main, 'div', 'leafNav');
-    btn(bar, '‹ 书架', quick);
+    btn(bar, '‹ 首页', quick);
     for (const [label, value] of [
       ['月度', monthly ? period : year + '-' + (year === now.slice(0, 4) ? now.slice(5, 7) : '12')],
       ['年度', year],
@@ -2686,14 +2713,14 @@ async function mount(styles) {
     const days = records(period);
     if (statError) para('浏览器存储不可用，部分记录可能缺失。');
     if (!days.length) {
-      para('这一期还没有记录。每次换到另一款美化，都会在这里记一笔。试阅和刷新不计入。');
+      para('这一期还没有记录。每次换到另一款美化，都会在这里记一笔。预览和刷新不计入。');
       return;
     }
     const { count, top, peak, peakDate, pair, streak, longest } = figures(days);
     const hero = add(main, 'div', 'front');
     add(hero, 'small', '', 'EX LIBRIS   ·   ' + (monthly ? 'MENSIS' : 'ANNUS'));
     add(hero, 'h2', '', titleOf(top[0][0]));
-    add(hero, 'span', '', '最常翻阅　·　' + top[0][1] + ' 次');
+    add(hero, 'span', '', '最常使用　·　' + top[0][1] + ' 次');
     const metrics = add(main, 'div', 'measures');
     for (const [n, text] of [
       [top.length, '款美化'],
@@ -2712,7 +2739,7 @@ async function mount(styles) {
     }
     for (const [name, val] of facts) leafRow(main, name, val);
     if (top.length > 1) {
-      add(main, 'div', 'rubric', '常 翻 的 几 册');
+      add(main, 'div', 'rubric', '常用美化');
       for (const [k, n] of top.slice(0, 5)) {
         const r = leafRow(main, titleOf(k), n + ' 次');
         r.classList.add('meter');
@@ -2722,19 +2749,19 @@ async function mount(styles) {
     const foot = add(main, 'footer', 'leafNav');
     btn(
       foot,
-      '保存藏书票',
+      '保存报告图片',
       () => saveTicket(label, titleOf(top[0][0]), top[0][1], count, top.length, days.length),
       'primary',
     );
     btn(foot, '清空记录', () => {
-      if (!w.confirm('清空此账号在本机的所有月份和年度记录？无法撤销。书库与绑定不受影响。')) return;
+      if (!w.confirm('清空此账号在本机的所有月份和年度记录？无法撤销。美化与绑定不受影响。')) return;
       for (let i = w.localStorage.length - 1; i >= 0; i--) {
         const k = w.localStorage.key(i);
         if (k?.startsWith(journalKey())) w.localStorage.removeItem(k);
       }
       reportPage(period);
     });
-    para('仅记录本机正式切换。藏书票只展示本期最常用的美化名和统计数字。');
+    para('仅记录本机正式切换。图片只展示本期最常用的美化名和统计数字。');
   }
   function saveTicket(label, title, n, count, size, days) {
     const canvas = el('canvas');
@@ -2803,7 +2830,7 @@ async function mount(styles) {
     const r = indexBooks().get(k);
     if (!r) return back();
     const redraw = () => leaf(k, back);
-    view('藏 书 票');
+    view('美化详情');
     dialog.classList.add('leaf');
     const nav = add(main, 'div', 'leafNav');
     btn(nav, '‹ 返回', back);
@@ -2856,7 +2883,7 @@ async function mount(styles) {
     leafRow(
       main,
       '美化文件',
-      r.native ? '酒馆原生' : r.i != null ? '丛书分册' : book?.version || '本地作品',
+      r.native ? '酒馆原生' : r.i != null ? '系列美化' : book?.version || '本地美化',
       book ? () => (book.series ? editSeries(book) : edit(book)) : null,
     );
     const info = scriptInfo(r);
@@ -2867,7 +2894,7 @@ async function mount(styles) {
       script
         ? (info.muted ? '已暂停 · ' : info.source ? info.source + ' · ' : '') + (script.name || '独立脚本')
         : info.muted
-          ? '仅用样式'
+          ? '不启用脚本'
           : '＋ 添加',
       () => scriptPage(k, redraw),
     );
@@ -2877,7 +2904,7 @@ async function mount(styles) {
       main,
       '专属背景',
       bg
-        ? (cardOf(k).bg === undefined ? '继承 · ' : '') + bgName(bg)
+        ? (cardOf(k).bg === undefined ? '共用 · ' : '') + bgName(bg)
         : bg === null
           ? '仅用酒馆背景'
           : '＋ 绑定',
@@ -2887,8 +2914,8 @@ async function mount(styles) {
     btn(main, bookTotal(k) + '　›', () => reportPage(), 'counts');
     const foot = add(main, 'footer', 'leafNav'),
       pinned = desk().pins.includes(k);
-    btn(foot, '试阅', () => beginTrial([r]));
-    btn(foot, pinned ? '下架' : '上架', async () => {
+    btn(foot, '预览', () => beginTrial([r]));
+    btn(foot, pinned ? '从首页移除' : '固定到首页', async () => {
       await pin([k], !pinned);
       redraw();
     });
@@ -2898,7 +2925,7 @@ async function mount(styles) {
     const c = cardOf(r.key);
     if (c.script || c.muted) return c;
     if (r.x?.script)
-      return { script: r.x.script, muted: state.muted?.includes(r.x.id), source: r.x.series ? '丛书' : '' };
+      return { script: r.x.script, muted: state.muted?.includes(r.x.id), source: r.x.series ? '系列' : '' };
     const g = shared(r.key, 'script');
     return g ? { ...g, source: g.name } : {};
   }
@@ -2912,8 +2939,12 @@ async function mount(styles) {
     view('配套脚本');
     btn(main, '‹ ' + r.name, back, 'backLeaf');
     const own = card.script || (standalone && book.script);
-    leafRow(main, own ? '独立脚本' : s.source ? '跟随' + s.source : '当前设置', s.script?.name || '仅用样式');
-    if (s.muted) para('本册当前仅使用样式。');
+    leafRow(
+      main,
+      own ? '独立脚本' : s.source ? '跟随' + s.source : '当前设置',
+      s.script?.name || '不启用脚本',
+    );
+    if (s.muted) para('这款美化的脚本已暂停。');
     const update = async (patch) => {
       const oldCards = desk().cards;
       await patchCard(k, patch);
@@ -2962,7 +2993,7 @@ async function mount(styles) {
         back();
       });
       btn(more, '解除关联', async () => {
-        if (!w.confirm('移除这本作品的脚本？助手原件不受影响。')) return;
+        if (!w.confirm('解除这款美化的脚本绑定？助手原件不受影响。')) return;
         if (
           await merge([{ ...book, script: null }], false, {
             muted: (state.muted || []).filter((i) => i !== book.id),
@@ -2972,11 +3003,11 @@ async function mount(styles) {
       });
     } else {
       if (own || inherited || card.muted)
-        btn(more, card.muted ? (own ? '启用脚本' : '恢复继承') : own ? '暂停脚本' : '仅用样式', () =>
+        btn(more, card.muted ? (own ? '启用脚本' : '恢复共用脚本') : own ? '暂停脚本' : '不启用脚本', () =>
           update({ muted: !card.muted }),
         );
       if (own)
-        btn(more, inherited ? '恢复继承' : '解除关联', async () => {
+        btn(more, inherited ? '恢复共用脚本' : '解除关联', async () => {
           if (
             !w.confirm(
               '移除独立脚本' + (inherited ? '，恢复跟随「' + inherited + '」' : '') + '？助手原件不受影响。',
@@ -2986,8 +3017,8 @@ async function mount(styles) {
           await update({ script: null, allowed: false, muted: false });
         });
     }
-    para('可导入助手脚本 JSON 或独立 JS。从助手选择时，先停用全局库里的原件。装帧架只保存一份副本。');
-    if (inherited && !standalone) para('本册可单独设置，不影响「' + inherited + '」的其他成员。');
+    para('可导入助手脚本 JSON 或独立 JS。从酒馆助手选择时，先停用全局库里的原件。装帧架只保存一份副本。');
+    if (inherited && !standalone) para('单独设置不会影响「' + inherited + '」的其他成员。');
   }
   // Imported works retain their original script and trust. Overrides have separate identities.
   function extraScript(x, ds = desk()) {
@@ -3006,9 +3037,9 @@ async function mount(styles) {
   }
 
   function groupForm(g, done) {
-    view(g ? '管理书目' : '新建书目');
+    view(g ? '管理分组' : '新建分组');
     const input = add(main, 'input');
-    input.placeholder = '书目名称';
+    input.placeholder = '分组名称';
     input.value = g?.name || '';
     const base = g || { id: uid(), members: [] };
     let bg = base.bg;
@@ -3017,9 +3048,7 @@ async function mount(styles) {
     const label = para('');
     const actions = row();
     const show = () => {
-      label.textContent = script
-        ? '关联脚本 · ' + script.name + '（首次切换时确认）'
-        : '普通书目 · 只整理，不运行额外脚本';
+      label.textContent = script ? '关联脚本 · ' + script.name + '（首次切换时确认）' : '未绑定共用脚本';
     };
     show();
     const accept = (s) => {
@@ -3059,15 +3088,15 @@ async function mount(styles) {
           false,
         );
     };
-    para('单册设置优先。没有独立设置的成员跟随书目。更改后点「保存书目」。');
+    para('单独设置的脚本和背景优先。更改后点「保存分组」。');
     const line = row();
     btn(
       line,
-      '保存书目',
+      '保存分组',
       async () => {
         const name = input.value.trim();
         if (!name || desk().groups.some((h) => h.name === name && h.id !== base.id))
-          err('请填写不重复的书目名称。');
+          err('请填写分组名称，并避开已有的名称。');
         const group = {
           ...base,
           name,
@@ -3086,9 +3115,9 @@ async function mount(styles) {
     if (g)
       btn(
         line,
-        '解散书目',
+        '解散分组',
         async () => {
-          if (!w.confirm('解散「' + g.name + '」并移除这份脚本关联？主题和其他书目不受影响。')) return;
+          if (!w.confirm('解散「' + g.name + '」并移除这份脚本关联？主题和其他分组不受影响。')) return;
           await updateGroups(
             desk().groups.filter((x) => x.id !== g.id),
             { pins: desk().pins.filter((k) => k !== 'g:' + g.id) },
@@ -3127,8 +3156,8 @@ async function mount(styles) {
     if (before !== backgroundFor(k)) applyBackground(k, true);
   }
   function propose(list, back) {
-    view('整理建议');
-    para('按书名中的系列字样和署名查找，仅整理未归类的散册。展开可逐册勾选。');
+    view('智能分组');
+    para('按名称和作者匹配未分组的美化。展开检查，确认后才会分组。');
     const decisions = [];
     for (const s of list) {
       const details = add(main, 'details', 'suggest'),
@@ -3136,7 +3165,7 @@ async function mount(styles) {
       const all = add(summary, 'input');
       all.type = 'checkbox';
       all.checked = true;
-      add(summary, 'span', 'grow', s.name + '　·　' + s.rows.length + ' 册');
+      add(summary, 'span', 'grow', s.name + '　·　' + s.rows.length + ' 款');
       const checks = s.rows.map((r) => {
         const l = add(details, 'label', 'checkline'),
           c = add(l, 'input');
@@ -3155,7 +3184,7 @@ async function mount(styles) {
     const line = add(main, 'footer');
     btn(
       line,
-      '确认整理',
+      '确认分组',
       async () => {
         const groups = desk().groups.slice();
         for (const { name, checks } of decisions) {
@@ -3166,7 +3195,7 @@ async function mount(styles) {
           else {
             if (
               groups[i].script &&
-              !w.confirm('书目「' + name + '」有关联脚本，仍要加入这 ' + keys.length + ' 册吗？')
+              !w.confirm('分组「' + name + '」有关联脚本，仍要加入这 ' + keys.length + ' 款吗？')
             )
               continue;
             groups[i] = { ...groups[i], members: unique([...groups[i].members, ...keys]) };
@@ -3190,14 +3219,14 @@ async function mount(styles) {
     const getRows = (keys) => keys.map((k) => index.get(k)).filter(Boolean);
     const chosen = new Set();
     let rows = [];
-    view(group?.name || '藏书目录');
+    view(target ? '添加美化' : group?.name || '全部美化');
     dialog.classList.add('library');
     const top = add(main, 'div', 'row tools');
-    btn(top, group || target ? '‹ 目录' : '‹ 书架', () =>
+    btn(top, target ? '‹ 返回分组' : group ? '‹ 全部美化' : '‹ 首页', () =>
       target ? catalogue('g:' + target.id) : group ? catalogue() : quick(),
     );
     const count = add(top, 'span', 'folioCount');
-    const toggle = btn(top, '整理', () => {
+    const toggle = btn(top, '多选', () => {
       if (target) return catalogue('g:' + target.id);
       if (!editing && scope === 'all' && !search.value.trim()) scope = 'loose';
       editing = !editing;
@@ -3206,7 +3235,7 @@ async function mount(styles) {
     });
     const search = add(main, 'input', 'lookup');
     search.type = 'search';
-    search.placeholder = group ? '在此书目中查找' : '查找书名、系列、作者…';
+    search.placeholder = group ? '搜索组内美化' : '搜索美化、分组或作者…';
     search.autocomplete = 'off';
     const tabs = add(main, 'div', 'tabs');
     if (!group) {
@@ -3214,7 +3243,7 @@ async function mount(styles) {
         ['all', '全部'],
         ['recent', '最近'],
         ['favorites', '收藏'],
-        ['loose', '未归类'],
+        ['loose', '未分组'],
       ]) {
         const b = btn(tabs, v, () => {
           scope = k;
@@ -3223,13 +3252,13 @@ async function mount(styles) {
         b.dataset.scope = k;
       }
     } else {
-      btn(tabs, '管理书目', () => groupForm(group, (s) => catalogue(s || scope)));
+      btn(tabs, '管理分组', () => groupForm(group, (s) => catalogue(s || scope)));
       const pinned = ds.pins.includes(scope);
-      btn(tabs, pinned ? '下架' : '整组上架', async () => {
+      btn(tabs, pinned ? '从首页移除' : '整组固定到首页', async () => {
         await pin([scope], !pinned);
         catalogue(scope);
       });
-      btn(tabs, '添加册目', () => catalogue('loose', true, group));
+      btn(tabs, '添加美化', () => catalogue('loose', true, group));
     }
     const bar = add(main, 'div', 'arrange');
     const list = add(main, 'div', 'sheets');
@@ -3238,30 +3267,30 @@ async function mount(styles) {
       catalogue(k || scope);
     }
     function addTo(keys = [...chosen]) {
-      if (!keys.length) err('请先选择作品。');
+      if (!keys.length) err('请先选择美化。');
       const sheet = add(dialog.parentNode, 'dialog', 'choose naming');
       sheet.onkeydown = (e) => e.stopPropagation();
       sheet.onclose = () => sheet.remove();
       const head = add(sheet, 'header');
-      add(head, 'h1', '', '归入书目');
+      add(head, 'h1', '', '加入分组');
       btn(head, '', () => sheet.close(), 'close').ariaLabel = '关闭';
       const body = add(sheet, 'main');
-      const info = para('已选 ' + keys.length + ' 册，原有分组保留。', body);
+      const info = para('已选 ' + keys.length + ' 款，原有分组保留。', body);
       info.tabIndex = -1;
       info.autofocus = true;
       const selected = getRows(keys);
       const query = search.value.trim();
       const line = row(body),
         input = add(line, 'input', 'grow');
-      input.placeholder = '新书目名称';
+      input.placeholder = '新分组名称';
       input.autocomplete = 'off';
-      input.ariaLabel = '新书目名称';
+      input.ariaLabel = '新分组名称';
       if (query && selected.every((r) => titleIncludes(r.name, query))) input.value = query;
       titlePicker(body, selected, query, input);
       const go = async (g) => {
         const name = input.value.trim();
         if (!g && (!name || ds.groups.some((h) => h.name === name))) {
-          input.setCustomValidity('请填写新书目名称，已有书目直接点下方名称。');
+          input.setCustomValidity('请填写新分组名称，已有分组直接点下方名称。');
           input.reportValidity();
           input.oninput = () => input.setCustomValidity('');
           return;
@@ -3286,16 +3315,16 @@ async function mount(styles) {
       if (ds.groups.length) {
         const filter = add(body, 'input', 'groupSearch');
         filter.type = 'search';
-        filter.placeholder = '查找已有书目…';
-        filter.ariaLabel = '查找已有书目';
+        filter.placeholder = '查找已有分组…';
+        filter.ariaLabel = '查找已有分组';
         const menu = add(body, 'div', 'nativeList');
         const draw = () => {
           menu.replaceChildren();
           for (const g of ds.groups.filter((g) => titleIncludes(g.name, filter.value.trim()))) {
             const b = btn(menu, g.name, () => go(g));
-            add(b, 'small', '', getRows(g.members).length + ' 册　›');
+            add(b, 'small', '', getRows(g.members).length + ' 款　›');
           }
-          if (!menu.childElementCount) para('没有匹配的书目。', menu);
+          if (!menu.childElementCount) para('没有匹配的分组。', menu);
           menu.scrollTop = 0;
         };
         filter.oninput = draw;
@@ -3306,20 +3335,20 @@ async function mount(styles) {
     function actionBar() {
       bar.replaceChildren();
       foot.replaceChildren();
-      toggle.textContent = editing ? '完成' : '整理';
+      toggle.textContent = target ? '取消' : editing ? '完成' : '多选';
       search.placeholder =
-        scope === 'loose' ? '按关键词查找未归类书名…' : group ? '在此书目中查找' : '查找书名、系列、作者…';
+        scope === 'loose' ? '搜索未分组的美化…' : group ? '搜索组内美化' : '搜索美化、分组或作者…';
       search.ariaLabel = search.placeholder;
       count.textContent = editing
-        ? '已选 ' + chosen.size + ' 册'
-        : (scope === 'all' && !search.value ? all.length : rows.length) + ' 册';
+        ? '已选 ' + chosen.size + ' 款'
+        : (scope === 'all' && !search.value ? all.length : rows.length) + ' 款';
       if (editing) {
         const allSelected = rows.length && rows.every((r) => chosen.has(r.key));
         btn(bar, allSelected ? '取消本页全选' : '全选结果', () => {
           for (const r of rows) allSelected ? chosen.delete(r.key) : chosen.add(r.key);
           mark();
         });
-        if (search.value.trim()) add(bar, 'span', 'hits', rows.length + ' 册匹配');
+        if (search.value.trim()) add(bar, 'span', 'hits', rows.length + ' 款匹配');
         btn(bar, '清空', () => {
           chosen.clear();
           mark();
@@ -3331,7 +3360,7 @@ async function mount(styles) {
             '加入「' + target.name + '」',
             async () => {
               if (!keys.length) return;
-              if (target.script && !w.confirm('这份书目有关联脚本，仍要加入吗？')) return;
+              if (target.script && !w.confirm('这个分组有关联脚本，仍要加入吗？')) return;
               await updateGroups(
                 ds.groups.map((h) => (h === target ? { ...h, members: unique([...h.members, ...keys]) } : h)),
               );
@@ -3341,7 +3370,7 @@ async function mount(styles) {
           ).disabled = !keys.length;
           return;
         }
-        btn(foot, '归入书目', () => addTo(), 'primary');
+        btn(foot, '加入分组', () => addTo(), 'primary');
         const fav = keys.length && keys.every((k) => ds.favorites.includes(k));
         btn(foot, fav ? '取消收藏' : '收藏', async () => {
           if (!keys.length) return;
@@ -3351,13 +3380,13 @@ async function mount(styles) {
           redraw();
         });
         const pinned = keys.length && keys.every((k) => ds.pins.includes(k));
-        btn(foot, pinned ? '下架' : '上架', async () => {
+        btn(foot, pinned ? '从首页移除' : '固定到首页', async () => {
           if (!keys.length) return;
           await pin(keys, !pinned);
           quick();
         });
         if (group)
-          btn(foot, '移出', async () => {
+          btn(foot, '移出分组', async () => {
             if (!keys.length) return;
             await updateGroups(
               ds.groups.map((g) =>
@@ -3369,16 +3398,16 @@ async function mount(styles) {
         for (const b of foot.children) b.disabled = !keys.length;
       } else {
         if (scope === 'loose' && search.value.trim() && rows.length) {
-          btn(foot, '收录这 ' + rows.length + ' 册', () => addTo(rows.map((r) => r.key)), 'primary');
-          btn(foot, '逐册勾选', () => {
+          btn(foot, '将这 ' + rows.length + ' 款加入分组', () => addTo(rows.map((r) => r.key)), 'primary');
+          btn(foot, '手动选择', () => {
             editing = true;
             render();
           });
           return;
         }
-        if (!group) btn(foot, '＋ 书目', () => groupForm(null, (s) => redraw(s)));
+        if (!group) btn(foot, '新建分组', () => groupForm(null, (s) => redraw(s)));
         if (!group && proposals.length)
-          btn(foot, '整理建议 ' + proposals.length, () => propose(proposals, () => catalogue()));
+          btn(foot, '智能分组 ' + proposals.length, () => propose(proposals, () => catalogue()));
         if (group?.script) {
           const g = group;
           btn(foot, g.muted ? '启用脚本' : '暂停脚本', async () => {
@@ -3386,7 +3415,7 @@ async function mount(styles) {
             redraw();
           });
         }
-        if (rows.length) btn(foot, '试阅', () => beginTrial(rows), 'primary');
+        if (rows.length) btn(foot, '预览', () => beginTrial(rows), 'primary');
       }
     }
     function mark() {
@@ -3434,15 +3463,20 @@ async function mount(styles) {
           ...[...index.values()].filter((r) => r.whole),
         ];
         if (groups.length) {
-          add(list, 'div', 'rubric', '书 目　 ·　' + groups.length);
+          add(list, 'div', 'rubric', '分组与系列　·　' + groups.length);
           for (const r of groups) {
-            const b = btn(list, '', () => activate(r), 'folio');
+            const b = btn(
+              list,
+              '',
+              () => (r.whole ? openSeries(r.x, { fromList: true }) : activate(r)),
+              'folio',
+            );
             add(b, 'span', 'caseSign', 'Ⅲ');
             add(b, 'span', 'grow', r.name);
-            add(b, 'small', '', (r.g ? getRows(r.g.members).length : volumes(r.x).length) + ' 册　›');
+            add(b, 'small', '', (r.g ? getRows(r.g.members).length : volumes(r.x).length) + ' 款　›');
           }
         }
-        if (visible.length) add(list, 'div', 'rubric', '散 册　 ·　' + visible.length);
+        if (visible.length) add(list, 'div', 'rubric', '未分组　·　' + visible.length);
       }
       for (const [i, r] of visible.entries()) {
         let timer, x, y;
@@ -3498,9 +3532,15 @@ async function mount(styles) {
       }
       if (!list.childElementCount)
         para(
-          scope === 'loose'
-            ? '没有匹配的未归类散册。切到「全部」可查找已分组作品。'
-            : '这里还没有匹配的册目。',
+          group && !q
+            ? '这个分组还没有美化。点「添加美化」开始选择。'
+            : scope === 'favorites' && !q
+              ? '点美化名称，再点「收藏」，就能在这里找到它。'
+              : scope === 'recent' && !q
+                ? '最近启用过的美化会显示在这里。'
+                : scope === 'loose'
+                  ? '没有匹配的未分组美化。切到「全部」可查找已分组的美化。'
+                  : '没有找到匹配的美化。',
           list,
         );
       mark();
@@ -3543,32 +3583,32 @@ async function mount(styles) {
   }
 
   function home(msg = '') {
-    view('管理美化');
+    view('已导入的美化');
     const cur = get(active?.id);
-    statusNote();
     const top = add(main, 'div', 'row tools');
-    btn(top, '‹ 书架', quick, 'link');
-    btn(top, '新建丛书', () => editSeries(null), 'primary').setAttribute('aria-label', '新建丛书');
-    btn(top, '添加作品', () => edit(null), 'primary').setAttribute('aria-label', '添加作品');
-    manageTools();
+    btn(top, '‹ 设置', settings, 'link');
+    btn(top, '新建系列', () => editSeries(null), 'primary').setAttribute('aria-label', '新建系列');
+    btn(top, '新建美化', () => edit(null), 'primary');
+    if (!state.items.length) para('这里管理通过装帧架导入的文件。酒馆里已有的主题请到「全部美化」查看。');
+    btn(main, '全部美化', () => catalogue(), 'link');
     for (const [i, x] of state.items.entries()) {
       const here = cur === x;
       const s = add(main, 'section'),
         pic = btn(s, '', () => (x.series ? openSeries(x) : leaf(bookKey(x), () => home())), 'mini');
-      pic.ariaLabel = x.name + (x.series ? ' · 查看分册' : ' · 查看详情');
+      pic.ariaLabel = x.name + (x.series ? ' · 查看系列' : ' · 查看详情');
       cover(pic, x, i);
       const body = add(s, 'div', 'grow'),
         t = add(body, 'div', 'title');
       add(t, 'h2', '', x.name);
       add(t, 'span', 'version', x.version);
-      if (here) add(t, 'span', 'badge', '在读');
+      if (here) add(t, 'span', 'badge', '在用');
       const clean = (str) =>
         String(str || '')
           .replace(x.name, '')
           .replace(/^[·\s]+/, '');
       const theme = x.theme.name || '自定义样式';
       para(
-        (x.series ? x.series.others.length + 1 + ' 册 · ' + (x.series.author || '丛书') : theme) +
+        (x.series ? x.series.others.length + 1 + ' 款 · ' + (x.series.author || '系列') : theme) +
           '　／　' +
           (x.script ? clean(x.script.name) || '装帧脚本' : '无脚本'),
         body,
@@ -3576,21 +3616,20 @@ async function mount(styles) {
       const a = row(body),
         k = bookKey(x),
         pinned = desk().pins.includes(k);
-      if (x.series) btn(a, '管理丛书', () => editSeries(x), 'primary');
+      if (x.series) btn(a, '管理系列', () => editSeries(x), 'primary');
       else btn(a, '编辑 / 更新', () => edit(x), 'primary');
-      btn(a, pinned ? '下架' : '上架', async () => {
+      btn(a, pinned ? '从首页移除' : '固定到首页', async () => {
         await pin([k], !pinned);
         home();
       });
       if (!here) useButton(a, x.name, false, () => select(x));
       else if (x.script && !extraScript(x))
-        btn(a, active.onlyCSS ? '开启脚本' : '仅用样式', () => select(x, !active.onlyCSS));
+        btn(a, active.onlyCSS ? '启用脚本' : '不启用脚本', () => select(x, !active.onlyCSS));
       btn(a, '导出', () => download(archive([x]), title(x)));
     }
     const f = add(main, 'footer');
-    btn(f, '备份书库', backupAll);
-    btn(f, '导出作品', () => download(archive(state.items), '装帧架-全部作品'));
-    btn(f, '导入备份', choosePack);
+    if (state.items.length) btn(f, '导出全部美化', () => download(archive(state.items), '装帧架-已导入美化'));
+    btn(f, '导入美化', choosePack);
     if (msg) message(msg);
   }
   function match(x) {
@@ -3614,7 +3653,7 @@ async function mount(styles) {
   }
   function edit(old, draft = old || derive({}), changed = false) {
     if (draft.series) return editSeries(old, draft, changed);
-    if (old?.series) err('同名丛书请从「管理丛书」更新。');
+    if (old?.series) err('同名系列请从「管理系列」更新。');
     view(old ? '编辑美化' : '添加美化');
     dirty = changed;
     const bar = row();
@@ -3625,7 +3664,7 @@ async function mount(styles) {
         pick((data) => {
           if (data.items) {
             if (!old) return packPreview(data);
-            if (data.items.length !== 1) err('编辑时只可选择一个作品包。');
+            if (data.items.length !== 1) err('编辑时只可选择一个美化包。');
             edit(old, { ...data.items[0], id: old.id }, true);
             return;
           }
@@ -3656,7 +3695,7 @@ async function mount(styles) {
       i.oninput = () => (dirty = true);
       return i;
     }
-    const name = input('作品名', draft.name),
+    const name = input('美化名称', draft.name),
       version = input('版本', draft.version);
     function area(k, label, field) {
       const detail = add(main, 'details');
@@ -3710,7 +3749,7 @@ async function mount(styles) {
       async () => {
         const x = validate(read());
         if (state.items.some((y) => y.name === x.name && y.id !== x.id))
-          err('已有同名作品，请从原条目更新。');
+          err('已有同名美化，请从原条目更新。');
         await merge([x]);
       },
       'primary',
@@ -3721,7 +3760,7 @@ async function mount(styles) {
         actions,
         '删除',
         async () => {
-          if (!w.confirm('删除「' + old.name + '」和它的上一个版本？原装帧偏好和画册会保留。')) return;
+          if (!w.confirm('删除「' + old.name + '」和它的上一个版本？原个性化设置和图片会保留。')) return;
           const off = state.selected === old.id;
           await commit(
             {
@@ -3741,16 +3780,16 @@ async function mount(styles) {
         },
         'danger',
       );
-    if (changed) message('文件已读入，核对作品名和版本后保存。');
+    if (changed) message('文件已读入，核对美化名称和版本后保存。');
   }
   function preview(items) {
-    if (!items.length) err('包里没有作品。');
+    if (!items.length) err('包里没有美化。');
     view('核对导入内容');
     for (const x of items) {
       const y = match(x);
       para(y ? '更新　' + title(y) + ' → ' + title(x) : '新增　' + title(x));
     }
-    para('按作品标识或同名条目合并。未列出的作品保持不变。当前作品若有更新，确认后将立即应用。');
+    para('按美化标识或同名条目合并。未列出的美化保持不变。当前美化若有更新，确认后将立即应用。');
     const a = row();
     btn(a, '确认合并', () => merge(items), 'primary');
     btn(a, '取消', () => home());
@@ -3802,11 +3841,11 @@ async function mount(styles) {
     applyDecor();
     home(
       mode === 'temporary'
-        ? '仅本页有效，请导出作品。'
+        ? '仅本页有效，刷新前请备份插件数据。'
         : back
           ? '已换回上一版。'
           : mode === 'backup'
-            ? '已保存到备用书架。'
+            ? '已保存到备用存储。'
             : '已保存到本机。',
     );
     return true;
@@ -3855,15 +3894,15 @@ async function mount(styles) {
     try {
       const tx = db.transaction('books', 'readwrite');
       tx.objectStore('books').put(rescue, 'preferences');
-      tx.onabort = () => report(Error('装帧偏好未能保存，请检查浏览器的存储空间。'));
+      tx.onabort = () => report(Error('美化设置未能保存，请检查浏览器的存储空间。'));
       tx.oncomplete = () => {
         if (!warned && Object.keys(rescue).length) {
           warned = true;
-          w.toastr?.info('浏览器常用存储写入失败，装帧偏好已改存到本机书架。', '装帧架');
+          w.toastr?.info('浏览器常用存储写入失败，美化设置已改存到本机。', '装帧架');
         }
       };
     } catch (e) {
-      report(Error('装帧偏好未能保存，请检查浏览器的存储空间。'));
+      report(Error('美化设置未能保存，请检查浏览器的存储空间。'));
       throw e;
     }
   }
@@ -4067,7 +4106,7 @@ async function mount(styles) {
     if (nativeCSS) {
       const e = nativeCSS.cloneNode(false);
       e.value = x.theme.custom_css;
-      e.title = '装帧架 · ' + x.name + '　仅修改当前作品，自动保存到本机';
+      e.title = '装帧架 · ' + x.name + '　仅修改当前美化，自动保存到本机';
       nativeCSS.replaceWith(e);
       const update = () => {
         if (e.value === x.theme.custom_css.replace(/\r\n?/g, '\n')) {
@@ -4104,7 +4143,7 @@ async function mount(styles) {
           saveLocalEdits()
             .then(() =>
               mode === 'temporary'
-                ? w.toastr?.warning('仅本页有效，请导出作品。')
+                ? w.toastr?.warning('仅本页有效，刷新前请备份插件数据。')
                 : w.toastr?.success('已保存到' + modeName() + ' · ' + x.name),
             )
             .catch(() => {});
@@ -4146,7 +4185,7 @@ async function mount(styles) {
         signal: ac.signal,
         cache: 'no-store',
       });
-      if (!res.ok) err('酒馆未返回主题，请点书名右侧的「启用」切换。');
+      if (!res.ok) err('酒馆未返回主题，请点美化名称右侧的「启用」切换。');
       const { themes } = await res.json();
       if (!Array.isArray(themes)) err('当前酒馆无法读取主题预览。');
       return new Map(themes.map((t) => [t.name, t]));
@@ -4164,7 +4203,7 @@ async function mount(styles) {
     if (!rows.length || trial) return;
     const samples = rows.some((r) => r.native) ? await nativeSamples() : new Map();
     rows = rows.filter((r) => !r.native || samples.has(r.key.slice(2)));
-    if (!rows.length) err('没有可试阅的主题。');
+    if (!rows.length) err('没有可预览的主题。');
     const bar = add(dialog.parentNode, 'div', 'ribbon');
     const startAt = Math.max(
       0,
@@ -4177,7 +4216,7 @@ async function mount(styles) {
     const right = btn(bar, '›', () => step(1));
     right.ariaLabel = '下一款';
     btn(bar, '✓', () => finish(true), 'primary').ariaLabel = '确认使用';
-    btn(bar, '×', () => finish(false)).ariaLabel = '退出试阅';
+    btn(bar, '×', () => finish(false)).ariaLabel = '退出预览';
     async function restore() {
       endPreviewUI();
       const x = get(state.selected);
@@ -4219,7 +4258,11 @@ async function mount(styles) {
           label,
           'small',
           '',
-          session.i + 1 + ' / ' + rows.length + (onlyCSS || (r.native && binding(r.key)) ? ' · 仅样式' : ''),
+          session.i +
+            1 +
+            ' / ' +
+            rows.length +
+            (onlyCSS || (r.native && binding(r.key)) ? ' · 不启用脚本' : ''),
         );
       } catch (e) {
         await restore();
@@ -4275,7 +4318,7 @@ async function mount(styles) {
       bridge = el('button', '', '装帧架');
       bridge.type = 'button';
       bridge.id = 'binding-shelf-open';
-      bridge.title = '切换书架与酒馆主题';
+      bridge.title = '装帧架 · 美化管理';
       bridge.style.cssText =
         'font:inherit;font-size:13px;cursor:pointer;background:none;border:none;padding:4px;line-height:1.45;white-space:normal';
       bridge.onclick = open;
@@ -4347,7 +4390,7 @@ async function mount(styles) {
     const shadow = box.attachShadow({ mode: 'open' });
     add(shadow, 'style', '', styles);
     dialog = add(shadow, 'dialog');
-    dialog.setAttribute('aria-label', '装帧架');
+    dialog.setAttribute('aria-label', '装帧架 · 美化管理');
     const head = add(dialog, 'header');
     heading = add(head, 'h1');
     heading.tabIndex = -1;
@@ -4370,7 +4413,7 @@ async function mount(styles) {
     try {
       bindAssets();
     } catch (e) {
-      fault = describe('加载书封', e);
+      fault = describe('加载封面', e);
     }
     dialog.onclick = (e) => {
       if (e.target !== dialog || busy) return;
@@ -4381,11 +4424,11 @@ async function mount(styles) {
     menu = el('div', 'list-group-item flex-container flexGap5');
     menu.id = 'binding-shelf-menu';
     add(menu, 'i', 'fa-solid fa-swatchbook');
-    add(menu, 'span', '', '装帧架');
+    add(menu, 'span', '', '装帧架 · 美化管理');
     menu.onclick = open;
     menu.style.cursor = 'pointer';
     (d.querySelector('#extensionsMenu') || d.body).prepend(menu);
-    entry = el('div', 'menu_button menu_button_icon', '装帧架');
+    entry = el('div', 'menu_button menu_button_icon', '装帧架 · 美化管理');
     entry.id = 'binding-shelf-entry';
     entry.onclick = open;
     entry.style.width = 'fit-content';
@@ -4455,10 +4498,10 @@ async function mount(styles) {
       db?.close();
       return;
     }
-    phase = '打开书架界面';
+    phase = '打开插件';
     setup();
     showStatus();
-    phase = '恢复上次作品';
+    phase = '恢复上次美化';
     const current = get(state.selected);
     if (!current) await restoreNativeScript();
     if (current) {

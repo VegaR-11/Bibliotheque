@@ -1984,3 +1984,141 @@ button:disabled {
     column-gap: 7px;
   }
 }
+
+/* Readable action labels at phone widths */
+.seriesActions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid #94704260;
+  font-size: 14px;
+  gap: 6px;
+}
+.seriesActions button {
+  white-space: nowrap;
+  min-height: 42px;
+}
+.catalog .tools {
+  justify-content: space-between;
+}
+.catalog .continue {
+  margin-top: 0;
+}
+.leaf footer.leafNav button:first-child {
+  margin-right: 0;
+}
+.leaf .front .bookName {
+  min-height: 40px;
+}
+.leaf .ledger > span:first-child {
+  max-width: 55%;
+}
+.library .tabs button {
+  white-space: nowrap;
+}
+.library .shelfActions {
+  flex-wrap: wrap;
+}
+.library .shelfActions:has(button:nth-child(4)) {
+  text-align: center;
+}
+.quick .controls {
+  gap: 12px clamp(25px, 8vw, 55px);
+}
+.quick .controls button {
+  font-size: 15px;
+}
+.quick .readingNav {
+  gap: clamp(17px, 6vw, 35px);
+  color: #e6d7c1;
+}
+.quick .currentActions {
+  margin-top: 0;
+  border-top: 0;
+}
+.quick .currentActions button {
+  font-size: 12px;
+  min-height: 34px;
+}
+.preferences .ledger span:first-child {
+  max-width: none;
+}
+.preferences .ledger[role='switch']:after {
+  content: '';
+  width: 32px;
+  height: 18px;
+  border-radius: 20px;
+  background: radial-gradient(circle at 9px 50%, var(--paper) 5.8px, transparent 6.7px) #948274;
+}
+.preferences .ledger[aria-checked='true']:after {
+  transform: rotate(180deg);
+  background-color: var(--red);
+}
+.preferences .backLeaf {
+  margin: 0;
+}
+.preferences .rubric {
+  border-top: 1px solid #956f473d;
+  padding-top: 14px;
+  letter-spacing: 0.18em;
+}
+.preferences .ledger:not(button) {
+  min-height: 42px;
+  font-size: 13px;
+  color: var(--quiet);
+}
+.preferences p {
+  font-size: 12px;
+  line-height: 1.65;
+}
+.library .shelfActions button,
+.library .tabs button {
+  line-height: 1.45;
+}
+.library .shelfActions button {
+  white-space: nowrap;
+}
+.library .shelfActions button:only-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.library .shelfActions:has(button:nth-child(4)) {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0 10px;
+}
+.library .shelfActions:has(button:nth-child(4)) button {
+  min-height: 37px;
+}
+@media (max-width: 390px) {
+  .leaf .leafNav,
+  .library .shelfActions button,
+  .library .tabs button {
+    font-size: 12px;
+  }
+  .leaf .leafNav {
+    gap: 6px;
+  }
+  .library .shelfActions {
+    gap: 4px;
+  }
+  .catalog .tools {
+    justify-content: space-between;
+    gap: 3px 10px;
+  }
+  .catalog .tools .folioCount {
+    flex: 1;
+  }
+  .catalog .tools button {
+    font-size: 13px;
+  }
+  .seriesActions {
+    font-size: 13px;
+  }
+  .library .tabs button {
+    letter-spacing: 0;
+  }
+  .quick .controls button {
+    font-size: 14px;
+  }
+}

@@ -1,11 +1,11 @@
 {
-  "display_name": "装帧架 · Bibliothèque",
+  "display_name": "装帧架 · 美化管理",
   "loading_order": 155,
   "requires": [],
   "optional": [],
   "js": "index.js",
   "author": "山石",
-  "version": "1.0.0-beta.4",
+  "version": "1.0.0-beta.5",
   "auto_update": false,
   "homePage": "https://github.com/VegaR-11/Bibliotheque"
 }
