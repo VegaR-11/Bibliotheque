@@ -603,11 +603,11 @@ async function mount(styles) {
         .replace('skin.svg?12:14', '(skin.svg||skin.deep)?12:14')
         .replace('skin.svg?66:72', '(skin.svg||skin.deep)?66:72');
     }
-    child.chisuAccount = libraryAccount;
+    child.chisuAccount = libraryId;
     try {
       if (
-        singleUser &&
-        !w.localStorage.getItem('chisu.proof.1:' + libraryAccount) &&
+        libraryId === defaultLibrary &&
+        !w.localStorage.getItem('chisu.proof.1:' + libraryId) &&
         w.localStorage.getItem('chisu.proof.1:local')
       )
         child.chisuAccount = 'local';
@@ -673,7 +673,17 @@ async function mount(styles) {
     if (!node('cs-proof')) err('校样未能识别这款美化。');
     return true;
   }
-  let libraryAccount;
+  // Keep the existing storage suffixes so upgrades and rollbacks use the same files.
+  const defaultLibrary = 'default-user',
+    choiceKey = 'bindingShelf.selectedLibrary',
+    libraryPrefix = 'bindingShelf.library1.',
+    backupPrefix = 'bindingShelf.backup.library1.',
+    legacyPrefix = 'bindingShelf.v1.';
+  let libraryId,
+    older = [],
+    listed = false;
+  const libraries = new Set(),
+    legacyLibraries = new Set();
   const hostUrl = (p) => new URL(p, w.location.href).href;
   function database(name) {
     return new Promise((ok, no) => {
@@ -683,28 +693,80 @@ async function mount(styles) {
       req.onerror = () => no(req.error);
     });
   }
-  let older = [],
-    singleUser = false,
-    verifiedUser = false;
-  async function stableAccount() {
-    singleUser = node('logout_button')?.style.display === 'none';
-    if (singleUser) {
-      verifiedUser = true;
-      return 'default-user';
-    }
+  async function localLibrary() {
+    let saved;
+    // Listing is optional. Never read another library's contents to build this list.
     try {
-      const headers = w.SillyTavern?.getContext?.().getRequestHeaders?.() || {};
-      const identity = await timed(
-        w.fetch('/api/users/me', { headers, cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)),
-        2500,
-      );
-      if (identity?.handle) {
-        verifiedUser = true;
-        return identity.handle;
+      saved = w.localStorage.getItem(choiceKey);
+      for (let i = 0; i < w.localStorage.length; i++) {
+        const k = w.localStorage.key(i);
+        if (k?.startsWith(backupPrefix)) libraries.add(k.slice(backupPrefix.length));
       }
     } catch {}
-    // Never mix different sign-ins when the user endpoint is unavailable.
-    throw Error('无法确认当前酒馆账号，请刷新后重试。');
+    try {
+      const names = await timed(w.indexedDB.databases(), 1200);
+      for (const { name } of names) {
+        if (name?.startsWith(libraryPrefix)) libraries.add(name.slice(libraryPrefix.length));
+        if (name?.startsWith(legacyPrefix)) legacyLibraries.add(name.slice(legacyPrefix.length));
+      }
+      listed = true;
+    } catch {}
+    libraries.delete('');
+    legacyLibraries.delete('');
+    if (saved && (!listed || libraries.has(saved) || legacyLibraries.has(saved))) return saved;
+    // Obsolete helper script IDs must not interrupt an existing extension install.
+    const available = libraries.size ? libraries : legacyLibraries;
+    if (!available.size || (available.size === 1 && available.has(defaultLibrary))) return defaultLibrary;
+    // A named library may contain trusted scripts. Wait for an explicit choice.
+    return null;
+  }
+  function chooseLibrary() {
+    view('选择本机数据');
+    dialog.classList.add('leaf', 'preferences');
+    if (state) btn(main, '‹ 设置', settings, 'backLeaf');
+    para('只选自己的数据。选中后会沿用原来的美化、分组和脚本，其他数据会保留。');
+    async function select(id) {
+      if (state && !w.confirm('下次刷新酒馆时改用这份数据？当前数据会保留。')) return;
+      try {
+        w.localStorage.setItem(choiceKey, id);
+      } catch {
+        if (state) err('浏览器无法记住选择，请允许本站保存数据。');
+        w.toastr?.warning('浏览器无法记住选择，下次打开时请重新选择。', '装帧架');
+      }
+      if (state) {
+        message('已记录选择，刷新酒馆后切换。');
+        return;
+      }
+      await startLibrary(id);
+      if (!disposed) quick();
+    }
+    const ids = new Set([...libraries, ...legacyLibraries]);
+    if (libraryId) ids.add(libraryId);
+    for (const id of ids) {
+      const label = id === defaultLibrary ? '默认数据' : id;
+      const action = legacyLibraries.has(id) && !libraries.has(id) ? '打开后迁移' : '使用';
+      leafRow(main, label, id === libraryId ? '在用' : action, id === libraryId ? null : () => select(id));
+    }
+    if (!ids.has(defaultLibrary)) leafRow(main, '使用默认数据', '', () => select(defaultLibrary));
+    if (!listed) {
+      para('浏览器无法列出全部旧数据。可以输入旧版使用的酒馆用户名，在本机查找。');
+      const input = add(main, 'input');
+      input.placeholder = '旧版用户名';
+      input.autocomplete = 'off';
+      btn(main, '查找旧数据', async () => {
+        const id = input.value.trim();
+        if (!id || ids.has(id)) err('请填写尚未列出的用户名。');
+        for (const prefix of [libraryPrefix, legacyPrefix]) {
+          // readEarlier aborts creation if this name does not exist.
+          if (await readEarlier(prefix + id, false).catch(() => null)) {
+            (prefix === legacyPrefix ? legacyLibraries : libraries).add(id);
+            chooseLibrary();
+            return;
+          }
+        }
+        err('没有读到这份旧数据，请核对名称、浏览器和酒馆地址。');
+      });
+    }
   }
   function readEarlier(name, detail) {
     return timed(
@@ -738,9 +800,9 @@ async function mount(styles) {
     );
   }
   async function findEarlier() {
-    if (!verifiedUser || state.migrated || !w.indexedDB.databases) return;
-    const prior = 'bindingShelf.v1.' + libraryAccount;
-    older = (await w.indexedDB.databases()).filter((x) => x.name === prior).map((x) => ({ name: x.name }));
+    if (state.migrated || (listed && !legacyLibraries.has(libraryId))) return;
+    const prior = legacyPrefix + libraryId;
+    if (await readEarlier(prior, false).catch(() => null)) older = [{ name: prior }];
   }
   function showEarlier() {
     if (!older.length) return;
@@ -841,9 +903,9 @@ async function mount(styles) {
       );
     });
   }
-  async function loadLibrary(account) {
-    const name = 'bindingShelf.library1.' + account;
-    backupKey = 'bindingShelf.backup.library1.' + account;
+  async function loadLibrary() {
+    const name = libraryPrefix + libraryId;
+    backupKey = backupPrefix + libraryId;
     for (let i = 0; i < 2; i++) {
       try {
         phase = '打开本机数据';
@@ -886,7 +948,7 @@ async function mount(styles) {
     }
     recovered = spare?.rev === state.fromBackup ? null : spare;
     try {
-      await findEarlier(name);
+      await findEarlier();
     } catch (e) {
       fault = describe('读取旧版数据', e);
     }
@@ -1241,7 +1303,7 @@ async function mount(styles) {
 
   // A copied script owns its local variables. Never mutate a disabled original in Helper.
   function bindLocalVariables(api, th, id, script, a) {
-    const key = 'bibliotheque.vars.' + JSON.stringify([libraryAccount, id]);
+    const key = 'bibliotheque.vars.' + JSON.stringify([libraryId, id]);
     const read = () =>
       JSON.parse(w.localStorage.getItem(key) || 'null') ?? structuredClone(script.data || {});
     const write = (v) => {
@@ -1982,11 +2044,17 @@ async function mount(styles) {
         return packPreview(data);
       }),
     );
+    if (
+      !listed ||
+      libraryId !== defaultLibrary ||
+      [...libraries, ...legacyLibraries].some((id) => id !== defaultLibrary)
+    )
+      leafRow(main, '选择本机数据', '', chooseLibrary);
     if (older.length && !state.migrated) leafRow(main, '迁移旧版数据', '', migrate);
     statusNote();
     para('备份包含已导入的美化、脚本、分组和首页布局。酒馆原生主题和背景图片需另行保存。');
     leafRow(main, '酒馆助手', helper()?.getScriptTrees ? '已连接' : '未连接');
-    leafRow(main, '当前版本', '1.0.0-beta.5');
+    leafRow(main, '当前版本', '1.0.0-beta.6');
   }
 
   let hiddenPicker;
@@ -2175,7 +2243,7 @@ async function mount(styles) {
     btn(line, '取消', quick);
   }
   async function migrate() {
-    const s = restoreIndex(inspect(await readEarlier('bindingShelf.v1.' + libraryAccount, true)));
+    const s = restoreIndex(inspect(await readEarlier(legacyPrefix + libraryId, true)));
     if (
       !w.confirm(
         '复制旧版的 ' +
@@ -2604,7 +2672,7 @@ async function mount(styles) {
       String(date.getMonth() + 1).padStart(2, '0'),
       String(date.getDate()).padStart(2, '0'),
     ].join('-');
-  const journalKey = () => 'bibliotheque.reads.' + encodeURIComponent(libraryAccount) + ':';
+  const journalKey = () => 'bibliotheque.reads.' + encodeURIComponent(libraryId) + ':';
   let lastRead = '',
     statError = false;
   function switched(k) {
@@ -2754,7 +2822,7 @@ async function mount(styles) {
       'primary',
     );
     btn(foot, '清空记录', () => {
-      if (!w.confirm('清空此账号在本机的所有月份和年度记录？无法撤销。美化与绑定不受影响。')) return;
+      if (!w.confirm('清空这份数据的所有月份和年度记录？无法撤销。美化与绑定不受影响。')) return;
       for (let i = w.localStorage.length - 1; i >= 0; i--) {
         const k = w.localStorage.key(i);
         if (k?.startsWith(journalKey())) w.localStorage.removeItem(k);
@@ -4383,6 +4451,12 @@ async function mount(styles) {
     observer.observe(d.head, { childList: true, subtree: true, characterData: true });
     observer.observe(root, { attributes: true, attributeFilter: ['style'] });
   }
+  function open() {
+    if (dialog.open || busy || trial) return;
+    if (state) quick();
+    else chooseLibrary();
+    dialog.showModal();
+  }
   function setup() {
     box = el('div');
     box.id = 'binding-shelf';
@@ -4405,16 +4479,6 @@ async function mount(styles) {
       if (!busy) close();
     };
     dialog.onkeydown = (e) => e.stopPropagation();
-    function open() {
-      if (dialog.open || busy || trial) return;
-      quick();
-      dialog.showModal();
-    }
-    try {
-      bindAssets();
-    } catch (e) {
-      fault = describe('加载封面', e);
-    }
     dialog.onclick = (e) => {
       if (e.target !== dialog || busy) return;
       const rect = dialog.getBoundingClientRect();
@@ -4439,11 +4503,18 @@ async function mount(styles) {
         e.preventDefault();
         open();
       }
-      if (e.code === 'KeyJ' && !dialog.open && !d.querySelector('dialog[open]')) {
+      if (state && e.code === 'KeyJ' && !dialog.open && !d.querySelector('dialog[open]')) {
         e.preventDefault();
         guard(previous);
       }
     });
+  }
+  function connectLibrary() {
+    try {
+      bindAssets();
+    } catch (e) {
+      fault = describe('加载封面', e);
+    }
     d.addEventListener(
       'keydown',
       (e) => {
@@ -4491,15 +4562,16 @@ async function mount(styles) {
         e.target.dispatchEvent(new w.Event('change'));
     });
   }
-  try {
-    const account = (libraryAccount = await stableAccount());
-    await loadLibrary(account);
+  async function startLibrary(id) {
+    libraryId = id;
+    await loadLibrary();
     if (disposed) {
       db?.close();
       return;
     }
     phase = '打开插件';
-    setup();
+    if (!box) setup();
+    connectLibrary();
     showStatus();
     phase = '恢复上次美化';
     const current = get(state.selected);
@@ -4513,6 +4585,12 @@ async function mount(styles) {
     }
     lastRead = currentKey();
     watchBackground();
+  }
+  try {
+    const id = await localLibrary();
+    if (disposed) return;
+    if (id) await startLibrary(id);
+    else setup();
   } catch (e) {
     cleanup();
     report(Error(describe(phase, e)));
